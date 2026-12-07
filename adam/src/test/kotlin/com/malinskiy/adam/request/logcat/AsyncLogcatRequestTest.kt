@@ -82,7 +82,7 @@ class AsyncLogcatRequestTest {
     fun testFilterspec() {
         val cmd = ChanneledLogcatRequest(
             filters = listOf(
-                SupressAll,
+                suppressAll,
                 LogcatFilterSpec(
                     "SOMETAG",
                     LogcatVerbosityLevel.E,
