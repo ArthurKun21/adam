@@ -43,10 +43,10 @@ public class EmulatorConsoleServer : CoroutineScope, Closeable {
     private val executionDispatcher by lazy {
         newFixedThreadPoolContext(4, "EmulatorConsoleServer")
     }
-    override val coroutineContext: CoroutineContext
-        get() = executionDispatcher
-
     private val job = SupervisorJob()
+    override val coroutineContext: CoroutineContext
+        get() = executionDispatcher + job
+
     public var port: Int = 0
 
     public suspend fun startAndListen(
@@ -56,7 +56,7 @@ public class EmulatorConsoleServer : CoroutineScope, Closeable {
         val server = aSocket(SelectorManager(Dispatchers.IO)).tcp().bind(address)
         port = server.localAddress.toJavaAddress().port
 
-        async(context = job) {
+        async {
             while (isActive) {
                 val socket = server.accept()
                 val input = socket.openReadChannel().toServerReadChannel()

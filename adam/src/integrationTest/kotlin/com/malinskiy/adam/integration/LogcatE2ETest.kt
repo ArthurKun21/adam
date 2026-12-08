@@ -30,7 +30,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.format.byUnicodePattern
+import kotlinx.datetime.format.char
 import kotlinx.datetime.toLocalDateTime
 import org.hamcrest.CoreMatchers.equalTo
 import org.hamcrest.MatcherAssert.assertThat
@@ -50,7 +50,17 @@ private val LOG_LINE_RE = Pattern.compile(
     Pattern.MULTILINE,
 )
 private val sinceFormatter = LocalDateTime.Format {
-    byUnicodePattern("MM-dd HH:mm:ss.SSS")
+    monthNumber()
+    char('-')
+    day()
+    char(' ')
+    hour()
+    char(':')
+    minute()
+    char(':')
+    second()
+    char('.')
+    secondFraction(3)
 }
 
 class LogcatE2ETest {

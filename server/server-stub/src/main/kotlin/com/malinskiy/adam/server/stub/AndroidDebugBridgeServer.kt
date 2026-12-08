@@ -44,8 +44,9 @@ public class AndroidDebugBridgeServer : CoroutineScope {
     private val executionDispatcher by lazy {
         newFixedThreadPoolContext(4, "AndroidDebugBridgeServer")
     }
+    private val job = SupervisorJob()
     override val coroutineContext: CoroutineContext
-        get() = executionDispatcher
+        get() = executionDispatcher + job
 
     public val client: AndroidDebugBridgeClient by lazy {
         AndroidDebugBridgeClientFactory().apply {
@@ -53,7 +54,6 @@ public class AndroidDebugBridgeServer : CoroutineScope {
         }.build()
     }
 
-    private val job = SupervisorJob()
     public var port: Int = 0
 
     public lateinit var server: ServerSocket
@@ -76,7 +76,7 @@ public class AndroidDebugBridgeServer : CoroutineScope {
     }
 
     public fun multipleSessions(block: suspend Expectation.() -> Unit) {
-        async(context = job) {
+        async {
             val expectation = Expectation()
             block(expectation)
 
@@ -101,7 +101,7 @@ public class AndroidDebugBridgeServer : CoroutineScope {
     }
 
     public fun listen(block: suspend (input: ServerReadChannel, output: ServerWriteChannel) -> Unit) {
-        async(context = job) {
+        async {
             try {
                 val socket = server.accept()
                 val input = socket.openReadChannel().toServerReadChannel()

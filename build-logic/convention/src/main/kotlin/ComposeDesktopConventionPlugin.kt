@@ -7,6 +7,7 @@ import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.withType
 import org.jetbrains.compose.ComposeExtension
+import org.jetbrains.compose.compose
 import org.jetbrains.compose.desktop.DesktopExtension
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
@@ -31,10 +32,8 @@ class ComposeDesktopConventionPlugin : Plugin<Project> {
                 }
             }
 
-            val composeDependencies = extensions.getByType(ComposeExtension::class.java).dependencies
-
             dependencies {
-                add("implementation", composeDependencies.desktop.currentOs)
+                add("implementation", compose("org.jetbrains.compose.desktop:desktop"))
             }
 
             extensions.configure<ComposeExtension> {
