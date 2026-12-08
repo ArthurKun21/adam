@@ -27,7 +27,7 @@ ktlint-core = "1.8.0"
 
 compose = "1.13.0"
 composeMaterial3 = "1.13.0"
-coil = "3.6.3"
+coil = "3.7.0"
 lifecycle = "2.11.0"
 
 [libraries]
