@@ -28,6 +28,9 @@ import kotlinx.coroutines.channels.SendChannel
 import java.io.File
 
 /**
+ * Runs Android instrumentation tests using
+ * [am instrument](https://android.googlesource.com/platform/frameworks/base/+/main/cmds/am/src/com/android/commands/am/Am.java).
+ *
  * @param outputLogPath if specified with protobuf then write output as protobuf to a file (machine
  * readable). If path is not specified, default directory and file name will
  * be used: /sdcard/instrument-logs/log-yyyyMMdd-hhmmss-SSS.instrumentation_data_proto
@@ -41,8 +44,6 @@ import java.io.File
  * @param abi Launch the instrumented process with the selected ABI. This assumes that the process supports the selected ABI.
  * @param profilingOutputPath write profiling data to <FILE>
  * @param socketIdleTimeout override for socket idle timeout. This should be longer than the longest test
- *
- * @see https://android.googlesource.com/platform/frameworks/base/+/master/cmds/am/src/com/android/commands/am/Am.java#155
  */
 public class TestRunnerRequest(
     private val testPackage: String,

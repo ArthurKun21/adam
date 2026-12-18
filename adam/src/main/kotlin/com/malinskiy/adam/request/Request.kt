@@ -36,8 +36,9 @@ public abstract class Request(
 ) {
 
     /**
-     * Some requests require a device serial to be passed to the request itself by means of <host-prefix>
-     * @see https://android.googlesource.com/platform/system/core/+/refs/heads/master/adb/SERVICES.TXT
+     * Some requests require a device serial in the `<host-prefix>`.
+     *
+     * See [ADB services](https://android.googlesource.com/platform/packages/modules/adb/+/main/docs/dev/services.md).
      */
     public abstract fun serialize(): ByteArray
 

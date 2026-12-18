@@ -23,7 +23,8 @@ import com.malinskiy.adam.request.HostTarget
 import com.malinskiy.adam.transport.Socket
 
 /**
- * @see https://android.googlesource.com/platform/system/core/+/refs/heads/master/adb/adb.h#62
+ * Queries the ADB server's internal version using
+ * [host:version](https://android.googlesource.com/platform/packages/modules/adb/+/main/docs/dev/services.md).
  */
 public class GetAdbServerVersionRequest : ComplexRequest<Int>(target = HostTarget) {
     override suspend fun readElement(socket: Socket): Int {
