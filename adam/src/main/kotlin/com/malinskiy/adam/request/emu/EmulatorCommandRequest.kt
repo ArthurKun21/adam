@@ -31,8 +31,7 @@ import java.net.InetSocketAddress
  * context) with other requests
  *
  * @param cmd use `help` to list all available commands, may be emulator-dependant
- * @param hostname usually localhost since emulator port is binded to the loopback interface only
- * @param port console port of the emulator. if your device is emulator-5554, port is 5554, emulator-5556 - 5556 and so on
+ * @param address emulator console host and port, typically `localhost:5554` for `emulator-5554`
  * @param authToken authentication token is required for connecting to emulator. If null, will be read from $HOME/.emulator_console_auth_token.
  * If you want to remove the auth completely - $HOME/.emulator_console_auth_token file should be empty
  * @param cleanResponse by default all responses contain the emulator auth output that is unnecessary. If you want  the output to include

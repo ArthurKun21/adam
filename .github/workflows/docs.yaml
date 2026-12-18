@@ -2,6 +2,14 @@ name: docs
 on:
   push:
     paths:
+      - 'adam/src/main/**'
+      - 'adam/build.gradle.kts'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle/**'
+      - 'gradle.properties'
+      - 'build-logic/**'
+      - 'uv.lock'
       - 'docs/**'
       - 'zensical.toml'
       - '.github/workflows/docs.yaml'
@@ -11,6 +19,14 @@ on:
       - dev
   pull_request:
     paths:
+      - 'adam/src/main/**'
+      - 'adam/build.gradle.kts'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle/**'
+      - 'gradle.properties'
+      - 'build-logic/**'
+      - 'uv.lock'
       - 'docs/**'
       - 'zensical.toml'
       - '.github/workflows/docs.yaml'
@@ -50,6 +66,9 @@ jobs:
 
       - name: Build documentation site
         run: uv run zensical build --clean
+
+      - name: Verify generated API documentation
+        run: test -s site/api/index.html
 
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'
