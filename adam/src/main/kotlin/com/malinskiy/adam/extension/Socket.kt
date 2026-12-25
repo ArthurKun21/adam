@@ -19,134 +19,84 @@ package com.malinskiy.adam.extension
 import com.malinskiy.adam.Const
 import com.malinskiy.adam.exception.RequestRejectedException
 import com.malinskiy.adam.io.AsyncFileReader
+import com.malinskiy.adam.io.copyTo
 import com.malinskiy.adam.request.transform.ResponseTransformer
 import com.malinskiy.adam.request.transform.StringResponseTransformer
-import com.malinskiy.adam.transport.AdamMaxFilePacketPool
 import com.malinskiy.adam.transport.Socket
 import com.malinskiy.adam.transport.TransportResponse
 import com.malinskiy.adam.transport.use
 import com.malinskiy.adam.transport.withDefaultBuffer
-import com.malinskiy.adam.transport.withMaxPacketBuffer
 import kotlinx.coroutines.yield
 import java.io.File
 import java.nio.ByteBuffer
 import kotlin.coroutines.CoroutineContext
 
-/**
- * Copies up to limit bytes into transformer using buffer. If limit is null - copy until EOF
- */
+/** Copies up to [limit] bytes, or until EOF if [limit] is null. */
 public suspend fun <T> Socket.copyTo(
     transformer: ResponseTransformer<T>,
     buffer: ByteArray,
     limit: Long? = null,
 ): Long {
     var processed = 0L
-    loop@ while (true) {
-        val toRead = when {
-            limit == null || (limit - processed) > buffer.size -> {
-                buffer.size
-            }
-
-            else -> {
-                (limit - processed).toInt()
-            }
-        }
-        if (toRead == 0) {
-            break@loop
-        }
+    val maxBytes = limit ?: Long.MAX_VALUE
+    while (processed < maxBytes && buffer.isNotEmpty()) {
+        val toRead = minOf(buffer.size.toLong(), maxBytes - processed).toInt()
         val available = readAvailable(buffer, 0, toRead)
-        when {
-            processed == limit -> break@loop
-
-            available < 0 -> {
-                break@loop
-            }
-
-            available > 0 -> {
-                transformer.process(buffer, 0, available)
-                processed += available
-                yield()
-            }
-
-            else -> {
-                yield()
-                continue@loop
-            }
+        if (available < 0) break
+        if (available > 0) {
+            transformer.process(buffer, 0, available)
+            processed += available
         }
+        yield()
     }
     return processed
 }
 
-/**
- * TODO: rewrite
- * Assumes buffer hasArray == true
- */
 public suspend fun <T> Socket.copyTo(
     transformer: ResponseTransformer<T>,
     buffer: ByteBuffer,
-): Long = copyTo(transformer, buffer.array())
+): Long = copyTo(transformer, buffer, null)
+
 public suspend fun <T> Socket.copyTo(
     transformer: ResponseTransformer<T>,
     buffer: ByteBuffer,
     limit: Long? = null,
-): Long =
-    copyTo(transformer, buffer.array(), limit)
+): Long {
+    val scratch = if (buffer.hasArray() && buffer.remaining() == buffer.array().size) {
+        buffer.array()
+    } else {
+        ByteArray(buffer.remaining())
+    }
+    return copyTo(transformer, scratch, limit)
+}
 
 public suspend fun Socket.readOptionalProtocolString(): String? {
-    val responseLength = withDefaultBuffer {
-        val transformer = StringResponseTransformer()
-        copyTo(transformer, this, limit = 4L)
-        transformer.transform()
-    }
-    val errorMessageLength = responseLength.toIntOrNull(16)
-    return if (errorMessageLength == null) {
-        readStatus()
-    } else {
-        withDefaultBuffer {
-            val transformer = StringResponseTransformer()
-            this@readOptionalProtocolString.copyTo(transformer, this, limit = errorMessageLength.toLong())
-            transformer.transform()
-        }
-    }
+    val prefix = readText(4)
+    val length = prefix.toIntOrNull(16)
+    return if (length == null || length < 0) readStatus() else readText(length.toLong())
 }
 
-/**
- * @throws RequestRejectedException
- */
+/** @throws RequestRejectedException if the length prefix is malformed. */
 public suspend fun Socket.readProtocolString(): String {
-    withMaxPacketBuffer {
-        val transformer = StringResponseTransformer()
-        val copied = copyTo(transformer, this, limit = 4L)
-        val length = transformer.transform()
-        if (copied != 4L) {
-            throw RequestRejectedException("Unexpected string length: $length")
-        }
-        val messageLength =
-            length.toIntOrNull(16) ?: throw RequestRejectedException("Unexpected string length: $length")
-
-        compatClear()
-        compatLimit(messageLength)
-        val read = readFully(this)
-        if (read != messageLength) throw RequestRejectedException("Incomplete string received")
-        return String(array(), 0, read, Const.DEFAULT_TRANSPORT_ENCODING)
+    val prefix = readText(4)
+    val size = prefix.toIntOrNull(16)
+    if (prefix.length != 4 || size == null || size < 0) {
+        throw RequestRejectedException("Unexpected string length: $prefix")
+    }
+    return withDefaultBuffer {
+        val bytes = if (size <= capacity()) array() else ByteArray(size)
+        readFully(bytes, 0, size)
+        String(bytes, 0, size, Const.DEFAULT_TRANSPORT_ENCODING)
     }
 }
 
-private fun ByteBuffer.isOkay(): Boolean {
-    if (limit() != 4) return false
-    for (i in 0..3) {
-        if (get(i) != Const.Message.OKAY[i]) return false
-    }
-    return true
+private suspend fun Socket.readText(limit: Long?): String = withDefaultBuffer {
+    val transformer = StringResponseTransformer()
+    copyTo(transformer, this, limit)
+    transformer.transform()
 }
 
-public suspend fun Socket.readStatus(): String {
-    withDefaultBuffer {
-        val transformer = StringResponseTransformer()
-        copyTo(transformer, this)
-        return transformer.transform()
-    }
-}
+public suspend fun Socket.readStatus(): String = readText(null)
 
 public suspend fun Socket.write(request: ByteArray, length: Int? = null) {
     writeFully(request, 0, length ?: request.size)
@@ -155,20 +105,7 @@ public suspend fun Socket.write(request: ByteArray, length: Int? = null) {
 public suspend fun Socket.writeFile(file: File, coroutineContext: CoroutineContext) {
     AsyncFileReader(file, coroutineContext = coroutineContext).use { reader ->
         reader.start()
-        while (true) {
-            val shouldContinue = reader.read {
-                try {
-                    if (it == null) {
-                        return@read false
-                    }
-                    this@writeFile.writeFully(it)
-                    true
-                } finally {
-                    it?.let { buffer -> AdamMaxFilePacketPool.recycle(buffer) }
-                }
-            }
-            if (!shouldContinue) break
-        }
+        reader.copyTo(this)
     }
 }
 
@@ -195,17 +132,8 @@ public suspend fun Socket.writeSyncV2Request(type: ByteArray, remotePath: String
 }
 
 public suspend fun Socket.readTransportResponse(): TransportResponse {
-    val ok = withDefaultBuffer {
-        compatLimit(4)
-        readFully(this)
-        compatFlip()
-        isOkay()
-    }
-    val message = if (!ok) {
-        readOptionalProtocolString()
-    } else {
-        null
-    }
-
-    return TransportResponse(ok, message)
+    val status = ByteArray(4)
+    readFully(status, 0, status.size)
+    val ok = status.contentEquals(Const.Message.OKAY)
+    return TransportResponse(ok, if (ok) null else readOptionalProtocolString())
 }

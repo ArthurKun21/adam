@@ -24,29 +24,19 @@ public interface SuspendCloseable {
 }
 
 public suspend inline fun <C : SuspendCloseable, R> C.use(crossinline block: suspend (C) -> R): R {
-    var closed = false
-
+    var failure: Throwable? = null
     return try {
         block(this)
-    } catch (first: Throwable) {
-        try {
-            closed = true
-            withContext(NonCancellable) {
-                close()
-            }
-        } catch (second: Throwable) {
-            try {
-                Throwable::class.java.getMethod("addSuppressed", Throwable::class.java).invoke(this, second)
-            } catch (t: Throwable) {
-                // Nothing to do
-            }
-        }
-
-        throw first
+    } catch (error: Throwable) {
+        failure = error
+        throw error
     } finally {
-        if (!closed) {
-            withContext(NonCancellable) {
+        withContext(NonCancellable) {
+            try {
                 close()
+            } catch (closeError: Throwable) {
+                if (failure == null) throw closeError
+                failure.addSuppressed(closeError)
             }
         }
     }

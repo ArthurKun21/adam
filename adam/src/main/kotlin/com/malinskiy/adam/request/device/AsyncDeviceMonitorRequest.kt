@@ -27,20 +27,7 @@ public class AsyncDeviceMonitorRequest : AsyncChannelRequest<List<Device>, Unit>
     socketIdleTimeout = Long.MAX_VALUE,
 ) {
     override suspend fun readElement(socket: Socket, sendChannel: SendChannel<List<Device>>): Boolean {
-        val data = socket.readProtocolString()
-
-        sendChannel.send(
-            data.lines()
-                .filter { it.isNotEmpty() }
-                .map {
-                    val line = it.trim()
-                    val split = line.split("\t")
-                    Device(
-                        serial = split[0],
-                        state = DeviceState.from(split[1]),
-                    )
-                },
-        )
+        sendChannel.send(parseDevices(socket.readProtocolString()))
         return false
     }
 

@@ -21,6 +21,7 @@ import com.malinskiy.adam.log.AdamLogging
 import com.malinskiy.adam.request.AsyncChannelRequest
 import com.malinskiy.adam.request.ComplexRequest
 import com.malinskiy.adam.request.MultiRequest
+import com.malinskiy.adam.request.ValidationResponse
 import com.malinskiy.adam.request.emu.EmulatorCommandRequest
 import com.malinskiy.adam.request.misc.SetDeviceRequest
 import com.malinskiy.adam.transport.SocketFactory
@@ -43,14 +44,16 @@ public class AndroidDebugBridgeClient(
 ) : Closeable {
     private val socketAddress: InetSocketAddress = InetSocketAddress(host, port)
 
-    public suspend fun <T : Any?> execute(request: ComplexRequest<T>, serial: String? = null): T {
-        val validationResponse = request.validate()
-        if (!validationResponse.success) {
-            val requestSimpleClassName = request.javaClass.simpleName
+    private fun checkValidation(request: Any, result: ValidationResponse) {
+        if (!result.success) {
             throw RequestValidationException(
-                "Request $requestSimpleClassName did not pass validation: ${validationResponse.message}",
+                "Request ${request.javaClass.simpleName} did not pass validation: ${result.message}",
             )
         }
+    }
+
+    public suspend fun <T : Any?> execute(request: ComplexRequest<T>, serial: String? = null): T {
+        checkValidation(request, request.validate())
 
         return socketFactory.tcp(
             socketAddress = socketAddress,
@@ -68,19 +71,12 @@ public class AndroidDebugBridgeClient(
         scope: CoroutineScope,
         serial: String? = null,
     ): ReceiveChannel<T> {
-        val validationResponse = request.validate()
-        if (!validationResponse.success) {
-            val requestSimpleClassName = request.javaClass.simpleName
-            throw RequestValidationException(
-                "Request $requestSimpleClassName did not pass validation: ${validationResponse.message}",
-            )
-        }
+        checkValidation(request, request.validate())
         return scope.produce {
             socketFactory.tcp(
                 socketAddress = socketAddress,
                 idleTimeout = request.socketIdleTimeout,
             ).use { socket ->
-                var backChannel = request.channel
                 var backChannelJob: Job? = null
 
                 try {
@@ -90,30 +86,23 @@ public class AndroidDebugBridgeClient(
 
                     request.handshake(socket)
 
-                    backChannelJob = launch {
-                        if (backChannel == null) return@launch
-                        for (it in backChannel) {
-                            if (!socket.isClosedForWrite) {
-                                request.writeElement(it, socket)
+                    backChannelJob = request.channel?.let { input ->
+                        launch {
+                            for (element in input) {
+                                if (socket.isClosedForWrite) break
+                                request.writeElement(element, socket)
                             }
                         }
                     }
 
-                    while (true) {
-                        if (isClosedForSend ||
-                            socket.isClosedForRead ||
-                            request.channel?.isClosedForReceive == true
-                        ) {
-                            break
-                        }
-                        val finished = request.readElement(socket, this)
-                        if (finished) break
+                    while (!isClosedForSend && !socket.isClosedForRead && request.channel?.isClosedForReceive != true) {
+                        if (request.readElement(socket, this)) break
                     }
                 } finally {
+                    backChannelJob?.cancel()
                     try {
                         withContext(NonCancellable) {
                             request.close(channel)
-                            backChannelJob?.cancel()
                         }
                     } catch (e: Exception) {
                         log.debug(e) { "Exception during cleanup. Ignoring" }
@@ -133,14 +122,7 @@ public class AndroidDebugBridgeClient(
     }
 
     public suspend fun <T> execute(request: MultiRequest<T>, serial: String? = null): T {
-        val validationResponse = request.validate()
-        if (!validationResponse.success) {
-            val requestSimpleClassName = request.javaClass.simpleName
-            throw RequestValidationException(
-                "Request $requestSimpleClassName did not pass validation: ${validationResponse.message}",
-            )
-        }
-
+        checkValidation(request, request.validate())
         return request.execute(this, serial)
     }
 
