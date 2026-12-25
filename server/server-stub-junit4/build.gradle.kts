@@ -37,6 +37,4 @@ dependencies {
     api(project(":server:server-stub"))
     implementation(libs.junit4)
     implementation(libs.coroutines.core)
-
-    testImplementation(libs.coroutines.debug)
 }

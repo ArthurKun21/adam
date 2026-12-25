@@ -1,16 +1,13 @@
-import adam.buildlogic.ProjectConfig
+import adam.buildlogic.configureJvmTarget
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.plugins.ExtensionAware
-import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.dependencies
-import org.gradle.kotlin.dsl.withType
 import org.jetbrains.compose.ComposeExtension
 import org.jetbrains.compose.compose
 import org.jetbrains.compose.desktop.DesktopExtension
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 @Suppress("unused")
 class ComposeDesktopConventionPlugin : Plugin<Project> {
@@ -21,16 +18,7 @@ class ComposeDesktopConventionPlugin : Plugin<Project> {
             pluginManager.apply("org.jetbrains.compose")
             pluginManager.apply("adam.code.lint")
 
-            extensions.configure<JavaPluginExtension> {
-                sourceCompatibility = ProjectConfig.JavaVersion
-                targetCompatibility = ProjectConfig.JavaVersion
-            }
-
-            tasks.withType<KotlinCompile> {
-                compilerOptions {
-                    jvmTarget.set(ProjectConfig.JvmTarget)
-                }
-            }
+            configureJvmTarget()
 
             dependencies {
                 add("implementation", compose("org.jetbrains.compose.desktop:desktop"))

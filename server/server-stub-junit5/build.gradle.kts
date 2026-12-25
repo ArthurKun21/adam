@@ -44,6 +44,5 @@ dependencies {
     implementation(kotlin("reflect"))
     implementation(libs.coroutines.core)
 
-    testImplementation(libs.coroutines.debug)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

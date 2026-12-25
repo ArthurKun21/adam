@@ -2,7 +2,6 @@ import adam.buildlogic.AdamPublishing
 import adam.buildlogic.configureAdamPom
 import adam.buildlogic.configureIntegrationTestSourceSet
 import adam.buildlogic.configureIntegrationTestTasks
-import adam.buildlogic.integrationTestImplementation
 
 /*
  * Copyright (C) 2021 Anton Malinskiy
@@ -38,29 +37,15 @@ mavenPublishing {
 
 configureIntegrationTestSourceSet()
 
-val integrationTestTasks = configureIntegrationTestTasks(
+configureIntegrationTestTasks(
     configureJacocoReport = { integrationTest ->
         executionData(integrationTest)
     },
 )
 
-val jacocoIntegrationTestReport = integrationTestTasks.jacocoIntegrationTestReport
-jacocoIntegrationTestReport.configure {
-    reports {
-        xml.required.set(true)
-    }
-}
-
 dependencies {
-    implementation(kotlin("stdlib-jdk8"))
     implementation(libs.coroutines.core)
     api(project(":adam"))
     api(libs.ktor.network)
     api(libs.assertk)
-
-    testImplementation(libs.junit4)
-    testImplementation(libs.coroutines.debug)
-
-    integrationTestImplementation(libs.junit4)
-    integrationTestImplementation(libs.coroutines.debug)
 }
