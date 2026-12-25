@@ -18,11 +18,31 @@ package com.malinskiy.adam.request.emu
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import com.malinskiy.adam.exception.RequestRejectedException
 import com.malinskiy.adam.server.stub.EmulatorConsoleServer
+import com.malinskiy.adam.server.stub.StubSocket
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
+import java.net.InetSocketAddress
 
 class EmulatorCommandRequestTest {
+    private val address = InetSocketAddress("localhost", 5554)
+
+    @Test
+    fun testUnfilteredConsoleResponse() = runBlocking {
+        val raw = "greeting\r\nOK\r\n  café\r\n"
+        val request = EmulatorCommandRequest("help", address, authToken = "", cleanResponse = false)
+        assertThat(request.process(StubSocket(raw.toByteArray()))).isEqualTo(raw)
+        val clean = EmulatorCommandRequest("help", address, authToken = "")
+        assertThat(clean.process(StubSocket(raw.toByteArray()))).isEqualTo("  café\r\n")
+    }
+
+    @Test(expected = RequestRejectedException::class)
+    fun testRejectsMissingAuthenticationAcknowledgement() {
+        val request = EmulatorCommandRequest("help", address, authToken = "token")
+        runBlocking { request.process(StubSocket("greeting\r\nOK\r\nKO\r\n".toByteArray())) }
+    }
+
     @Test
     fun testHappyPath() {
         runBlocking {

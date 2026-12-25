@@ -26,7 +26,7 @@ public class StringResponseTransformer : ResponseTransformer<String> {
 
     private val builder = ByteArrayOutputStream()
 
-    override fun transform(): String {
-        return builder.toString(Const.DEFAULT_TRANSPORT_ENCODING.name()).trim()
-    }
+    internal fun rawOutput(): String = builder.toString(Const.DEFAULT_TRANSPORT_ENCODING.name())
+
+    override fun transform(): String = rawOutput().trim()
 }
