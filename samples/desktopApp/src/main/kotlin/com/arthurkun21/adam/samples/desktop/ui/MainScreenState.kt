@@ -32,10 +32,8 @@ internal data class MainScreenState(
     val deviceSerialList: List<String> = emptyList(),
     val snackbarMessage: String? = null,
 ) {
-    val portNumber: Int? = port.toIntOrNull()
-    val pairingPortNumber: Int? = pairingPort.toIntOrNull()
-    val deviceAddress: String = "$host:$port"
-    val pairingAddress: String = "$pairingHost:$pairingPort"
+    val portNumber: Int? = port.toIntOrNull()?.takeIf { it in 1..65535 }
+    val pairingPortNumber: Int? = pairingPort.toIntOrNull()?.takeIf { it in 1..65535 }
     val deviceLabel: String = deviceSerial?.let { "device $it" } ?: "no connected device"
     val canConnect: Boolean = !inProgress && host.isNotBlank() && portNumber != null
     val canDisconnect: Boolean = canConnect

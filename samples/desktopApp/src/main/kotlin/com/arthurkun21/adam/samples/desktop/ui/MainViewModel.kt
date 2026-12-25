@@ -24,7 +24,6 @@ import com.malinskiy.adam.request.shell.v1.ShellCommandRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +33,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
@@ -42,445 +41,202 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/**
- * Small state holder for the desktop sample.
- *
- * The methods intentionally mirror Adam request names so readers can jump from the
- * UI to the relevant library API: connect, reconnect, disconnect, pair, shell,
- * logcat, and screen capture.
- */
 internal class MainViewModel : ViewModel() {
-    private val adbClient = AndroidDebugBridgeClientFactory()
-        .apply {
-            connectTimeout = socketConnectTimeout
-            idleTimeout = socketIdleTimeout
-        }
-        .build()
+    private val adbClient = AndroidDebugBridgeClientFactory().apply {
+        connectTimeout = 5.seconds
+        idleTimeout = 15.seconds
+    }.build()
 
     private var devicePollingJob: Job? = null
     private val log = AdamLogging.logger {}
+    private val state = MutableStateFlow(MainScreenState())
+    val uiState: StateFlow<MainScreenState> = state.asStateFlow()
 
-    private val _uiState = MutableStateFlow(MainScreenState())
-    val uiState: StateFlow<MainScreenState> = _uiState.asStateFlow()
-
-    init {
-        log.info { "Starting Adam desktop sample" }
-        connect()
-    }
-
-    fun onAdbHostChanged(value: String) {
-        _uiState.update { it.copy(host = value) }
-    }
+    fun onAdbHostChanged(value: String) = state.update { it.copy(host = value) }
+    fun onPairingHostChanged(value: String) = state.update { it.copy(pairingHost = value) }
+    fun onPairingCodeChanged(value: String) = state.update { it.copy(pairingCode = value) }
+    fun onCommandChanged(command: String) = state.update { it.copy(command = command) }
+    fun onSnackbarShown() = state.update { it.copy(snackbarMessage = null) }
+    fun updateSerial(serial: String) = state.update { it.copy(deviceSerial = serial) }
 
     fun onAdbPortChanged(value: String) {
-        if (value.all(Char::isDigit)) {
-            _uiState.update { it.copy(port = value) }
-        }
-    }
-
-    fun onPairingHostChanged(value: String) {
-        _uiState.update { it.copy(pairingHost = value) }
+        if (value.all(Char::isDigit)) state.update { it.copy(port = value) }
     }
 
     fun onPairingPortChanged(value: String) {
-        if (value.all(Char::isDigit)) {
-            _uiState.update { it.copy(pairingPort = value) }
-        }
-    }
-
-    fun onPairingCodeChanged(value: String) {
-        _uiState.update { it.copy(pairingCode = value) }
-    }
-
-    fun onCommandChanged(command: String) {
-        _uiState.update { it.copy(command = command) }
+        if (value.all(Char::isDigit)) state.update { it.copy(pairingPort = value) }
     }
 
     fun connect() {
-        val host = _uiState.value.host.trim()
-        val port = _uiState.value.portNumber ?: run {
-            validateDeviceEndpoint(host, null)
-            return
-        }
-        if (!validateDeviceEndpoint(host, port)) return
-
-        viewModelScope.launch {
-            log.info { "Connecting to ADB device at $host:$port" }
-            _uiState.update {
-                it.copy(
-                    inProgress = true,
-                    connectionStatus = "Connecting to ADB device at $host:$port",
-                )
-            }
-
-            try {
-                ensureAdbServerStarted()
-                val newConnection = connectDeviceOverTcp(host, port)
-                startDevicePolling()
-                log.info { "Connected to ADB device at $host:$port" }
-                _uiState.update {
-                    it.copy(
-                        connectionStatus = connectionStatusFor(newConnection),
-                        isConnected = true,
-                        inProgress = false,
-                        deviceSerial = newConnection,
-                        snackbarMessage = "Connected to $host:$port; " +
-                            "device ${newConnection ?: "not found"}",
-                    )
-                }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
+        val (host, port) = deviceEndpoint() ?: return
+        runAction(
+            "Connection",
+            "Connecting to ADB device at $host:$port",
+            onFailure = {
                 devicePollingJob?.cancel()
-                devicePollingJob = null
-                log.error(failure) { "Failed to connect to ADB device at $host:$port" }
-                _uiState.update {
-                    it.copy(
-                        connectionStatus = "Not connected",
-                        isConnected = false,
-                        inProgress = false,
-                        deviceSerial = null,
-                        snackbarMessage = "Connection failed: ${failure.message}",
-                    )
-                }
+                state.update { it.copy(connectionStatus = "Not connected", isConnected = false, deviceSerial = null) }
+            },
+        ) {
+            ensureAdbServerStarted()
+            val output = withAdbTimeout("connecting ADB device at $host:$port") {
+                adbClient.execute(ConnectDeviceRequest(host, port))
             }
+            log.info { "ADB connect output: $output" }
+            check(!output.startsWith("failed", ignoreCase = true)) { output }
+            val serial = refreshDevices()
+            startDevicePolling()
+            "Connected to $host:$port; device ${serial ?: "not found"}"
         }
     }
 
     fun reconnect() {
-        viewModelScope.launch {
-            val selectedSerial = _uiState.value.deviceSerial
-            log.info { "Reconnecting ${selectedSerial ?: "first available ADB device"}" }
-            _uiState.update {
-                it.copy(
-                    inProgress = true,
-                    connectionStatus = "Reconnecting ${selectedSerial ?: "first available ADB device"}",
-                )
-            }
-
-            try {
-                ensureAdbServerStarted()
-                val output = reconnectDevice(selectedSerial)
-                val deviceSerial = findConnectedDeviceSerial()
-                startDevicePolling()
-                _uiState.update {
-                    it.copy(
-                        connectionStatus = connectionStatusFor(deviceSerial),
-                        isConnected = true,
-                        inProgress = false,
-                        deviceSerial = deviceSerial,
-                        snackbarMessage = "Reconnect requested: $output",
-                    )
+        val serial = state.value.deviceSerial
+        runAction("Reconnect", "Reconnecting ${serial ?: "first available ADB device"}") {
+            ensureAdbServerStarted()
+            val output = withAdbTimeout("reconnecting ADB device") {
+                val request = if (serial == null) {
+                    ReconnectRequest()
+                } else {
+                    ReconnectRequest(reconnectTarget = Device, target = SerialTarget(serial))
                 }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                log.error(failure) { "ADB reconnect failed" }
-                _uiState.update {
-                    it.copy(
-                        inProgress = false,
-                        snackbarMessage = "Reconnect failed: ${failure.message}",
-                    )
-                }
+                adbClient.execute(request)
             }
+            refreshDevices()
+            startDevicePolling()
+            "Reconnect requested: $output"
         }
     }
 
     fun disconnect() {
-        val host = _uiState.value.host.trim()
-        val port = _uiState.value.portNumber ?: run {
-            validateDeviceEndpoint(host, null)
-            return
-        }
-        if (!validateDeviceEndpoint(host, port)) return
-
-        viewModelScope.launch {
-            log.info { "Disconnecting ADB device at $host:$port" }
-            _uiState.update {
-                it.copy(
-                    inProgress = true,
-                    connectionStatus = "Disconnecting ADB device at $host:$port",
-                )
+        val (host, port) = deviceEndpoint() ?: return
+        runAction("Disconnect", "Disconnecting ADB device at $host:$port") {
+            ensureAdbServerStarted()
+            val output = withAdbTimeout("disconnecting ADB device") {
+                adbClient.execute(DisconnectDeviceRequest(host, port))
             }
-
-            try {
-                ensureAdbServerStarted()
-                val output = disconnectDevice(host, port)
-                val deviceSerial = findConnectedDeviceSerial()
-                _uiState.update {
-                    it.copy(
-                        connectionStatus = connectionStatusFor(deviceSerial),
-                        isConnected = deviceSerial != null,
-                        inProgress = false,
-                        deviceSerial = deviceSerial,
-                        snackbarMessage = "Disconnected $host:$port: $output",
-                    )
-                }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                log.error(failure) { "ADB disconnect failed for $host:$port" }
-                _uiState.update {
-                    it.copy(
-                        inProgress = false,
-                        snackbarMessage = "Disconnect failed: ${failure.message}",
-                    )
-                }
-            }
+            if (refreshDevices() == null) state.update { it.copy(isConnected = false) }
+            "Disconnected $host:$port: $output"
         }
     }
 
     fun pair() {
-        val host = _uiState.value.pairingHost.trim()
-        val port = _uiState.value.pairingPortNumber
-        val pairingCode = _uiState.value.pairingCode.trim()
-        if (!validatePairingEndpoint(host, port, pairingCode)) return
-
-        viewModelScope.launch {
-            val address = "$host:$port"
-            log.info { "Pairing ADB device at $address" }
-            _uiState.update {
-                it.copy(
-                    inProgress = true,
-                    connectionStatus = "Pairing ADB device at $address",
-                )
+        val current = state.value
+        val host = current.pairingHost.trim()
+        val port = current.pairingPortNumber
+        val code = current.pairingCode.trim()
+        if (host.isEmpty()) return invalid("Pairing host is required", "Enter a pairing host")
+        if (port == null) return invalid("Pairing port is required", "Enter the pairing port shown on the device")
+        if (code.isEmpty()) return invalid("Pairing code is required", "Enter the pairing code shown on the device")
+        val address = "$host:$port"
+        runAction("Pairing", "Pairing ADB device at $address") {
+            ensureAdbServerStarted()
+            val output = withAdbTimeout("pairing ADB device") {
+                adbClient.execute(PairDeviceRequest(address, code))
             }
-
-            try {
-                ensureAdbServerStarted()
-                val output = pairDevice(address, pairingCode)
-                _uiState.update {
-                    it.copy(
-                        inProgress = false,
-                        snackbarMessage = "Pairing result: $output",
-                    )
-                }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                log.error(failure) { "ADB pairing failed for $address" }
-                _uiState.update {
-                    it.copy(
-                        inProgress = false,
-                        snackbarMessage = "Pairing failed: ${failure.message}",
-                    )
-                }
-            }
+            "Pairing result: $output"
         }
     }
 
-    fun takeScreenshot() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(inProgress = true) }
-
-            try {
-                log.info { "Capturing screenshot from ${_uiState.value.deviceLabel}" }
-                val screenshot = takeScreenshotInClient()
-                _uiState.update {
-                    it.copy(
-                        screenshot = screenshot,
-                        inProgress = false,
-                        snackbarMessage = "Screenshot captured",
-                    )
-                }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                log.error(failure) { "Screenshot capture failed" }
-                _uiState.update {
-                    it.copy(
-                        inProgress = false,
-                        snackbarMessage = "Screenshot failed: ${failure.message}",
-                    )
-                }
-            }
+    fun takeScreenshot() = runAction("Screenshot") {
+        val serial = selectedSerial()
+        val screenshot = withAdbTimeout("capturing screenshot", 30.seconds) {
+            val image = adbClient.execute(ScreenCaptureRequest(BufferedImageScreenCaptureAdapter()), serial)
+            val output = ByteArrayOutputStream()
+            check(ImageIO.write(image, "png", output)) { "No PNG image writer is available" }
+            output.toByteArray()
         }
+        state.update { it.copy(screenshot = screenshot) }
+        "Screenshot captured"
     }
 
-    fun updateSerial(serial: String) {
-        _uiState.update { it.copy(deviceSerial = serial) }
-    }
-
-    fun executeCommand() {
-        val command = _uiState.value.command
-        viewModelScope.launch {
-            _uiState.update { it.copy(inProgress = true) }
-
-            try {
-                log.info { "Executing shell command on ${_uiState.value.deviceLabel}: $command" }
-                val output = executeCommandInClient(command)
-                _uiState.update {
-                    it.copy(
-                        commandOutput = output,
-                        inProgress = false,
-                        snackbarMessage = "Command executed",
-                    )
-                }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                log.error(failure) { "Shell command failed: $command" }
-                _uiState.update {
-                    it.copy(
-                        commandOutput = "",
-                        inProgress = false,
-                        snackbarMessage = "Command failed: ${failure.message}",
-                    )
-                }
-            }
+    fun executeCommand() = runAction("Command", onFailure = { state.update { it.copy(commandOutput = "") } }) {
+        val command = state.value.command
+        val serial = selectedSerial()
+        val result = withAdbTimeout("executing shell command") {
+            adbClient.execute(ShellCommandRequest(command), serial)
         }
+        if (result.exitCode != 0) log.warn { "Shell command exited with code ${result.exitCode}: $command" }
+        state.update { it.copy(commandOutput = "${result.output}\nExit code: ${result.exitCode}") }
+        "Command executed"
     }
 
-    fun fetchLogcat() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(inProgress = true) }
-
-            try {
-                log.info { "Fetching recent logcat from ${_uiState.value.deviceLabel}" }
-                val output = fetchLogcatInClient()
-                _uiState.update {
-                    it.copy(
-                        logcatOutput = output,
-                        inProgress = false,
-                        snackbarMessage = "Logcat fetched",
-                    )
-                }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                log.error(failure) { "Logcat fetch failed" }
-                _uiState.update {
-                    it.copy(
-                        logcatOutput = "",
-                        inProgress = false,
-                        snackbarMessage = "Logcat failed: ${failure.message}",
-                    )
-                }
-            }
-        }
-    }
-
-    fun onSnackbarShown() {
-        _uiState.update { it.copy(snackbarMessage = null) }
+    fun fetchLogcat() = runAction("Logcat", onFailure = { state.update { it.copy(logcatOutput = "") } }) {
+        val serial = selectedSerial()
+        val since = LogcatSinceFormat.DateStringYear(
+            Clock.System.now() - LOGCAT_LOOKBACK_SECONDS.seconds,
+            TimeZone.currentSystemDefault().id,
+        )
+        val output = withAdbTimeout("fetching recent logcat") {
+            adbClient.execute(
+                SyncLogcatRequest(
+                    since = since,
+                    modes = listOf(LogcatReadMode.time),
+                    buffers = listOf(LogcatBuffer.default),
+                ),
+                serial,
+            )
+        }.trimForLogcat()
+        state.update { it.copy(logcatOutput = output) }
+        "Logcat fetched"
     }
 
     fun close() {
-        log.info { "Closing Adam desktop sample ADB connection" }
-        devicePollingJob?.cancel()
-        devicePollingJob = null
         viewModelScope.cancel()
         adbClient.close()
     }
 
+    private fun selectedSerial(): String = checkNotNull(state.value.deviceSerial) { "No connected device" }
+
+    private fun deviceEndpoint(): Pair<String, Int>? {
+        val host = state.value.host.trim()
+        val port = state.value.portNumber
+        when {
+            host.isEmpty() -> invalid("Device host is required", "Enter a device host")
+            port == null -> invalid("Device port is required", "Enter a valid device port")
+            else -> return host to port
+        }
+        return null
+    }
+
+    private fun invalid(status: String, message: String) {
+        state.update { it.copy(connectionStatus = status, snackbarMessage = message) }
+    }
+
+    private fun runAction(
+        name: String,
+        status: String? = null,
+        onFailure: () -> Unit = {},
+        action: suspend () -> String,
+    ) {
+        if (state.value.inProgress) return
+        val previousStatus = state.value.connectionStatus
+        state.update { it.copy(inProgress = true, connectionStatus = status ?: previousStatus) }
+        viewModelScope.launch {
+            log.info { status ?: "$name: ${state.value.deviceLabel}" }
+            val message = try {
+                action()
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                onFailure()
+                log.error(failure) { "$name failed" }
+                "$name failed: ${failure.message}"
+            } finally {
+                state.update {
+                    val current = if (it.connectionStatus == status) previousStatus else it.connectionStatus
+                    it.copy(inProgress = false, connectionStatus = current)
+                }
+            }
+            state.update { it.copy(snackbarMessage = message) }
+        }
+    }
+
     private suspend fun ensureAdbServerStarted() {
         val started = withAdbTimeout("starting local ADB server on port ${Const.DEFAULT_ADB_PORT}") {
-            withContext(Dispatchers.IO) {
-                StartAdbInteractor().execute()
-            }
+            StartAdbInteractor().execute()
         }
         check(started) {
             "ADB server is not running and adb could not be started. Check that adb is on PATH or ANDROID_HOME is set."
-        }
-    }
-
-    private fun validateDeviceEndpoint(host: String, port: Int?): Boolean {
-        if (host.isBlank()) {
-            _uiState.update {
-                it.copy(
-                    connectionStatus = "Device host is required",
-                    snackbarMessage = "Enter a device host",
-                )
-            }
-            return false
-        }
-        if (port == null) {
-            _uiState.update {
-                it.copy(
-                    connectionStatus = "Device port is required",
-                    snackbarMessage = "Enter a valid device port",
-                )
-            }
-            return false
-        }
-        return true
-    }
-
-    private fun validatePairingEndpoint(host: String, port: Int?, pairingCode: String): Boolean {
-        if (host.isBlank()) {
-            _uiState.update {
-                it.copy(
-                    connectionStatus = "Pairing host is required",
-                    snackbarMessage = "Enter a pairing host",
-                )
-            }
-            return false
-        }
-        if (port == null) {
-            _uiState.update {
-                it.copy(
-                    connectionStatus = "Pairing port is required",
-                    snackbarMessage = "Enter the pairing port shown on the device",
-                )
-            }
-            return false
-        }
-        if (pairingCode.isBlank()) {
-            _uiState.update {
-                it.copy(
-                    connectionStatus = "Pairing code is required",
-                    snackbarMessage = "Enter the pairing code shown on the device",
-                )
-            }
-            return false
-        }
-        return true
-    }
-
-    private suspend fun connectDeviceOverTcp(host: String, port: Int): String? {
-        val output = withAdbTimeout("connecting ADB device at $host:$port") {
-            withContext(Dispatchers.IO) {
-                adbClient.execute(
-                    ConnectDeviceRequest(host, port),
-                )
-            }
-        }
-        log.info { "ADB connect output: $output" }
-
-        check(!output.startsWith("failed", ignoreCase = true)) { output }
-
-        return findConnectedDeviceSerial()
-    }
-
-    private suspend fun reconnectDevice(serial: String?): String {
-        return withAdbTimeout("reconnecting ADB device") {
-            withContext(Dispatchers.IO) {
-                if (serial == null) {
-                    adbClient.execute(ReconnectRequest())
-                } else {
-                    adbClient.execute(
-                        request = ReconnectRequest(
-                            reconnectTarget = Device,
-                            target = SerialTarget(serial),
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    private suspend fun disconnectDevice(host: String, port: Int): String {
-        return withAdbTimeout("disconnecting ADB device") {
-            withContext(Dispatchers.IO) {
-                adbClient.execute(DisconnectDeviceRequest(host, port))
-            }
-        }
-    }
-
-    private suspend fun pairDevice(address: String, pairingCode: String): String {
-        return withAdbTimeout("pairing ADB device") {
-            withContext(Dispatchers.IO) {
-                adbClient.execute(PairDeviceRequest(address, pairingCode))
-            }
         }
     }
 
@@ -488,166 +244,70 @@ internal class MainViewModel : ViewModel() {
         devicePollingJob?.cancel()
         devicePollingJob = viewModelScope.launch {
             while (isActive) {
+                delay(5.seconds)
+                if (state.value.inProgress) continue
                 try {
-                    val deviceSerial = findConnectedDeviceSerial(logDevices = false)
-                    _uiState.update {
-                        it.copy(
-                            deviceSerial = deviceSerial,
-                            isConnected = true,
-                            connectionStatus = connectionStatusFor(deviceSerial),
-                        )
-                    }
+                    refreshDevices()
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (failure: Exception) {
                     log.error(failure) { "ADB device polling failed" }
-                    _uiState.update {
+                    state.update {
                         it.copy(
                             connectionStatus = "ADB server disconnected: ${failure.message}",
                             isConnected = false,
                             deviceSerial = null,
+                            deviceSerialList = emptyList(),
                             snackbarMessage = "ADB connection lost: ${failure.message}",
                         )
                     }
                     return@launch
                 }
-
-                delay(devicePollInterval)
             }
         }
     }
 
-    private suspend fun findConnectedDeviceSerial(logDevices: Boolean = true): String? {
-        val devices = withAdbTimeout("listing connected ADB devices") {
-            withContext(Dispatchers.IO) {
-                adbClient.execute(ListDevicesRequest())
-            }
+    private suspend fun refreshDevices(): String? {
+        val devices = withAdbTimeout("listing connected ADB devices") { adbClient.execute(ListDevicesRequest()) }
+        val online = devices.filter { it.state == DeviceState.DEVICE }.map { it.serial }
+        val serials = devices.map { it.serial }
+        state.update { current ->
+            val selected = selectDevice(current.deviceSerial, online)
+            current.copy(
+                deviceSerialList = serials,
+                deviceSerial = selected,
+                isConnected = true,
+                connectionStatus = if (selected == null) {
+                    "Connected to ADB server; waiting for a device"
+                } else {
+                    "Connected to ADB server"
+                },
+            )
         }
-        val sortedDevices = devices
-            .sortedBy { it.serial.contains("emulator", ignoreCase = true) }
-
-        _uiState.update { current ->
-            current.copy(deviceSerialList = devices.map { it.serial })
-        }
-
-        if (logDevices) {
-            val deviceSummary = sortedDevices.joinToString { "${it.serial}:${it.state.name.lowercase()}" }
-                .ifBlank { "none" }
-            log.info { "ADB devices: $deviceSummary" }
-        }
-
-        return sortedDevices.firstOrNull { it.state == DeviceState.DEVICE }?.serial
+        return state.value.deviceSerial
     }
 
-    private suspend fun takeScreenshotInClient(): ByteArray? {
-        val serial = _uiState.value.deviceSerial ?: run {
-            log.error {
-                "Screenshot capture failed: no connected device"
-            }
-            return null
-        }
-
-        val adapter = BufferedImageScreenCaptureAdapter()
-
-        val image = withAdbTimeout("capturing screenshot", screenshotTimeout) {
-            withContext(Dispatchers.IO) {
-                adbClient.execute(
-                    request = ScreenCaptureRequest(adapter),
-                    serial = serial,
-                )
-            }
-        }
-        return ByteArrayOutputStream().use { output ->
-            check(ImageIO.write(image, "png", output)) { "No PNG image writer is available" }
-            output.toByteArray()
-        }
-    }
-
-    private suspend fun executeCommandInClient(command: String): String {
-        val serial = _uiState.value.deviceSerial ?: return ""
-
-        val result = withAdbTimeout("executing shell command") {
-            withContext(Dispatchers.IO) {
-                adbClient.execute(
-                    ShellCommandRequest(command),
-                    serial = serial,
-                )
-            }
-        }
-        if (result.exitCode != 0) {
-            log.warn { "Shell command exited with code ${result.exitCode}: $command" }
-        }
-        return buildString {
-            append(result.output)
-            appendLine()
-            append("Exit code: ")
-            append(result.exitCode)
-        }
-    }
-
-    private suspend fun fetchLogcatInClient(): String {
-        val serial = _uiState.value.deviceSerial ?: return ""
-
-        val since = LogcatSinceFormat.DateStringYear(
-            Clock.System.now() - LOGCAT_LOOKBACK_SECONDS.seconds,
-            TimeZone.currentSystemDefault().id,
-        )
-        val output = withAdbTimeout("fetching recent logcat") {
-            withContext(Dispatchers.IO) {
-                adbClient.execute(
-                    request = SyncLogcatRequest(
-                        since = since,
-                        modes = listOf(LogcatReadMode.time),
-                        buffers = listOf(LogcatBuffer.default),
-                    ),
-                    serial = serial,
-                )
-            }
-        }
-        return output.trimForLogcat()
-    }
-
-    private suspend fun <T> withAdbTimeout(
+    private suspend fun <T : Any> withAdbTimeout(
         operation: String,
-        timeoutMillis: Duration = adbOperationTimeout,
+        timeout: Duration = 15.seconds,
         block: suspend () -> T,
-    ): T = try {
-        withTimeout(timeoutMillis) {
-            block()
-        }
-    } catch (failure: TimeoutCancellationException) {
-        throw IllegalStateException(
-            "Timed out while $operation after ${timeoutMillis.inWholeSeconds}s",
-            failure,
-        )
-    }
-
-    private fun connectionStatusFor(deviceSerial: String?): String = buildString {
-        append("Connected to ADB server")
-        if (deviceSerial == null) {
-            append("; waiting for a device")
-        }
-    }
+    ): T = withTimeoutOrNull(timeout) {
+        withContext(Dispatchers.IO) { block() }
+    } ?: error("Timed out while $operation after ${timeout.inWholeSeconds}s")
 
     private fun String.trimForLogcat(): String {
         val trimmed = trim()
-        if (trimmed.isBlank()) {
-            return "No logcat entries found in the last ${LOGCAT_LOOKBACK_SECONDS}s."
-        }
+        if (trimmed.isEmpty()) return "No logcat entries found in the last ${LOGCAT_LOOKBACK_SECONDS}s."
         if (trimmed.length <= MAX_LOGCAT_OUTPUT_LENGTH) return trimmed
-
-        return buildString {
-            append("Showing the last $MAX_LOGCAT_OUTPUT_LENGTH characters of recent logcat output:")
-            appendLine()
-            append(trimmed.takeLast(MAX_LOGCAT_OUTPUT_LENGTH))
-        }
+        return "Showing the last $MAX_LOGCAT_OUTPUT_LENGTH characters of recent logcat output:\n" +
+            trimmed.takeLast(MAX_LOGCAT_OUTPUT_LENGTH)
     }
 }
 
-private val devicePollInterval = 5.seconds
-private val adbOperationTimeout = 15.seconds
-private val screenshotTimeout = 30.seconds
-private val socketConnectTimeout = 5.seconds
-private val socketIdleTimeout = 15.seconds
+internal fun selectDevice(selected: String?, online: List<String>): String? =
+    selected?.takeIf { it in online }
+        ?: online.firstOrNull { !it.contains("emulator", ignoreCase = true) }
+        ?: online.firstOrNull()
+
 private const val LOGCAT_LOOKBACK_SECONDS = 120L
 private const val MAX_LOGCAT_OUTPUT_LENGTH = 20_000
