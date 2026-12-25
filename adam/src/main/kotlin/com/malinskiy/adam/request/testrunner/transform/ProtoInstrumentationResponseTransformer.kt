@@ -20,8 +20,6 @@ import com.arthurkun21.adam.instrumentation.ResultsBundleEntry
 import com.arthurkun21.adam.instrumentation.Session
 import com.arthurkun21.adam.instrumentation.SessionStatusCode
 import com.malinskiy.adam.Const
-import com.malinskiy.adam.extension.compatLimit
-import com.malinskiy.adam.extension.compatPosition
 import com.malinskiy.adam.request.testrunner.TestAssumptionFailed
 import com.malinskiy.adam.request.testrunner.TestEnded
 import com.malinskiy.adam.request.testrunner.TestEvent
@@ -43,10 +41,7 @@ import com.malinskiy.adam.request.testrunner.model.TestStatusAggregator
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.protobuf.ProtoBuf
-import java.io.File
-import java.io.RandomAccessFile
-import java.nio.MappedByteBuffer
-import java.nio.channels.FileChannel
+import java.io.ByteArrayOutputStream
 
 /**
  * WARNING: the logcat field in the proto message can lead to huge memory consumption on devices as well as on the user's side.
@@ -63,42 +58,34 @@ import java.nio.channels.FileChannel
  *
  * see frameworks/base/cmds/am/src/com/android/commands/am/Instrument.java#readLogcat
  */
-public class ProtoInstrumentationResponseTransformer(maxProtobufPacketLength: Long = Const.MAX_PROTOBUF_PACKET_LENGTH) :
+public class ProtoInstrumentationResponseTransformer(
+    private val maxProtobufPacketLength: Long = Const.MAX_PROTOBUF_PACKET_LENGTH,
+) :
     ProgressiveResponseTransformer<List<TestEvent>?> {
-    private val backingFile = RandomAccessFile(File.createTempFile("tmp-proto", null, null), "rw")
-    private val channel = backingFile.channel
-    private val buffer: MappedByteBuffer =
-        channel.map(FileChannel.MapMode.READ_WRITE, 0L, maxProtobufPacketLength).apply { compatLimit(0) }
+    private val buffer = ByteArrayOutputStream()
 
     private var state: State = NotStarted
-    private var testStatuses = linkedMapOf<TestIdentifier, TestStatusAggregator>()
+    private val testStatuses = linkedMapOf<TestIdentifier, TestStatusAggregator>()
 
     private val timeRegex = "Time: \\s*([\\d\\,]*[\\d\\.]+)".toRegex()
 
     override suspend fun process(bytes: ByteArray, offset: Int, limit: Int): List<TestEvent>? {
         if (state.terminal) return null
 
-        buffer.compatLimit(buffer.limit() + limit)
-        buffer.put(bytes, offset, limit)
+        require(buffer.size().toLong() + limit <= maxProtobufPacketLength) {
+            "Instrumentation packet exceeds $maxProtobufPacketLength bytes"
+        }
+        buffer.write(bytes, offset, limit)
 
         try {
-            buffer.compatPosition(0)
-            val payload = ByteArray(buffer.remaining()).also(buffer::get)
-            val session = ProtoBuf.decodeFromByteArray<Session>(payload)
+            val session = ProtoBuf.decodeFromByteArray<Session>(buffer.toByteArray())
+            buffer.reset()
             val events = mutableListOf<TestEvent>()
             for (status in session.testStatus) {
                 if (state == NotStarted) {
-                    val testCount =
-                        status.results?.entries
-                            ?.filter { entry ->
-                                entry.key?.let { it == StatusKey.NUMTESTS.value }
-                                    ?: false
-                            }
-                            ?.mapNotNull { it.valueInt }
-                            ?.firstOrNull()
-                            ?: 0
-
-                    if (testCount == 0) return null
+                    val testCount = status.results?.entries?.firstNotNullOfOrNull {
+                        if (it.key == StatusKey.NUMTESTS.value) it.valueInt else null
+                    } ?: continue
 
                     state = Running
                     events.add(TestRunStartedEvent(testCount))
@@ -111,9 +98,9 @@ public class ProtoInstrumentationResponseTransformer(maxProtobufPacketLength: Lo
                 status.results?.entries?.forEach { entry ->
                     if (entry.key != null) {
                         when (StatusKey.of(entry.key)) {
-                            StatusKey.TEST -> testMethodName = entry.valueString ?: testClassName
+                            StatusKey.TEST -> testMethodName = entry.valueString ?: testMethodName
 
-                            StatusKey.CLASS -> testClassName = entry.valueString ?: testMethodName
+                            StatusKey.CLASS -> testClassName = entry.valueString ?: testClassName
 
                             StatusKey.STACK -> stackTrace = entry.valueString ?: stackTrace
 
@@ -138,9 +125,6 @@ public class ProtoInstrumentationResponseTransformer(maxProtobufPacketLength: Lo
                         testClassName = previousTestStatus.key.className
                         testMethodName = previousTestStatus.key.testName
                         resultCodeOverride = previousTestStatus.value.statusCode
-                    } ?: run {
-                        testClassName = ""
-                        testMethodName = ""
                     }
                 }
 
@@ -166,10 +150,7 @@ public class ProtoInstrumentationResponseTransformer(maxProtobufPacketLength: Lo
                     SessionStatusCode.SESSION_FINISHED -> {
                         if ((sessionStatus.resultCode) == SessionResultCode.ERROR.value) {
                             val errorMessage = sessionStatus.results?.entries
-                                ?.filter { entry ->
-                                    entry.key?.let { it == StatusKey.SHORTMSG.value } ?: false
-                                }
-                                ?.mapNotNull { it.valueString }?.firstOrNull() ?: ""
+                                ?.firstOrNull { it.key == StatusKey.SHORTMSG.value }?.valueString.orEmpty()
                             events.add(TestRunFailed(errorMessage))
                         }
 
@@ -198,9 +179,7 @@ public class ProtoInstrumentationResponseTransformer(maxProtobufPacketLength: Lo
                 }
 
                 val sessionOutput = sessionStatus.results?.entries
-                    ?.filter { it.key == StatusKey.STREAM.value }
-                    ?.mapNotNull { it.valueToString() }
-                    ?.firstOrNull()
+                    ?.firstOrNull { it.key == StatusKey.STREAM.value }?.valueToString()
 
                 if (sessionOutput != null) {
                     val matchResult = timeRegex.find(sessionOutput)
@@ -211,15 +190,6 @@ public class ProtoInstrumentationResponseTransformer(maxProtobufPacketLength: Lo
                 }
             }
 
-            /**
-             * Handling fragmentation
-             *
-             * A successfully decoded message consumes the whole buffered payload: each `am instrument`
-             * write arrives as its own packet, so a complete message and a follow-up message never share
-             * a buffer (a truncated message fails to decode and is retried after the next chunk arrives).
-             * Discard everything buffered and start over with the next packet.
-             */
-            buffer.compatLimit(0)
             return events
         } catch (e: SerializationException) {
             // wait for more input
@@ -228,8 +198,8 @@ public class ProtoInstrumentationResponseTransformer(maxProtobufPacketLength: Lo
     }
 
     override fun transform(): List<TestEvent>? {
-        channel.close()
-        backingFile.close()
+        buffer.reset()
+        testStatuses.clear()
         return null
     }
 
@@ -242,7 +212,7 @@ public class ProtoInstrumentationResponseTransformer(maxProtobufPacketLength: Lo
         testMetrics: Map<String, String>,
     ): List<TestEvent> {
         val id = TestIdentifier(className, methodName)
-        var events = mutableListOf<TestEvent>()
+        val events = mutableListOf<TestEvent>()
         val statusAggregator = testStatuses.computeIfAbsent(id) {
             events.add(TestStarted(id))
             return@computeIfAbsent TestStatusAggregator(Status.START)
@@ -254,6 +224,7 @@ public class ProtoInstrumentationResponseTransformer(maxProtobufPacketLength: Lo
         if (statusAggregator.statusCode == resultCode) {
             return events
         }
+        statusAggregator.statusCode = resultCode
 
         when (resultCode) {
             Status.ERROR, Status.FAILURE -> {

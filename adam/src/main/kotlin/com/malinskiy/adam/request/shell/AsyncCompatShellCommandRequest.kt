@@ -45,38 +45,23 @@ public abstract class AsyncCompatShellCommandRequest<T : Any>(
     override suspend fun execute(
         androidDebugBridgeClient: AndroidDebugBridgeClient,
         serial: String?,
-    ): ReceiveChannel<T> {
-        return when {
-            supportedFeatures.contains(Feature.SHELL_V2) -> {
-                val channel = Channel<ShellCommandInputChunk>()
-                val receiveChannel = androidDebugBridgeClient.execute(
-                    V2ChanneledShellCommandRequest(cmd, channel, target, socketIdleTimeout),
-                    coroutineScope,
-                    serial,
-                )
-                coroutineScope.produce {
-                    for (chunk in receiveChannel) {
-                        convertChunk(chunk)?.let { send(it) }
-                    }
-                    this@AsyncCompatShellCommandRequest.close(this.channel)
-                }
-            }
+    ): ReceiveChannel<T> = coroutineScope.produce {
+        suspend fun emit(chunk: ShellCommandResultChunk) {
+            convertChunk(chunk)?.let { send(it) }
+        }
 
-            else -> {
-                val receiveChannel: ReceiveChannel<String> = androidDebugBridgeClient.execute(
-                    ChanneledShellCommandRequest(cmd, target, socketIdleTimeout),
-                    coroutineScope,
-                    serial,
-                )
-                coroutineScope.produce {
-                    for (line in receiveChannel) {
-                        val chunk = ShellCommandResultChunk(stdout = line.toByteArray(Const.DEFAULT_TRANSPORT_ENCODING))
-                        convertChunk(chunk)?.let { send(it) }
-                    }
-                    this@AsyncCompatShellCommandRequest.close(this.channel)
-                }
+        // The socket producer must be a child of this channel so cancellation closes the connection.
+        if (Feature.SHELL_V2 in supportedFeatures) {
+            val input = Channel<ShellCommandInputChunk>()
+            val request = V2ChanneledShellCommandRequest(cmd, input, target, socketIdleTimeout)
+            for (chunk in androidDebugBridgeClient.execute(request, this, serial)) emit(chunk)
+        } else {
+            val request = ChanneledShellCommandRequest(cmd, target, socketIdleTimeout)
+            for (text in androidDebugBridgeClient.execute(request, this, serial)) {
+                emit(ShellCommandResultChunk(stdout = text.toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)))
             }
         }
+        this@AsyncCompatShellCommandRequest.close(channel)
     }
 
     public abstract suspend fun close(channel: SendChannel<T>)

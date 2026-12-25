@@ -22,7 +22,6 @@ import com.malinskiy.adam.AndroidDebugBridgeClientFactory
 import com.malinskiy.adam.android.contract.TestRunnerContract
 import com.malinskiy.adam.request.emu.EmulatorCommandRequest
 import kotlinx.coroutines.Dispatchers
-import org.junit.AssumptionViolatedException
 import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
@@ -47,31 +46,17 @@ public class EmulatorConsoleRule(
                 val arguments = InstrumentationRegistry.getArguments()
                 val port = arguments.getString(TestRunnerContract.consolePortArgumentName)?.toIntOrNull()
                 val host = arguments.getString(TestRunnerContract.consoleHostArgumentName)
-                authToken = arguments.getString(TestRunnerContract.emulatorAuthTokenArgumentName) ?: ""
-
-                if (port != null && host != null) {
-                    client = AndroidDebugBridgeClientFactory().apply {
-                        coroutineContext = this@EmulatorConsoleRule.coroutineContext
-                    }.build()
-                    inetSocketAddress = InetSocketAddress(host, port)
-                } else {
-                    when (mode) {
-                        Mode.SKIP -> return
-
-                        Mode.ASSUME -> throw AssumptionViolatedException(
-                            "No access to console port: host = $host, port = $port, token = $authToken",
-                        )
-
-                        Mode.ASSERT -> throw AssertionError(
-                            "No access to console port: host = $host, port = $port, token = $authToken",
-                        )
-                    }
+                if (port == null || host == null) {
+                    return mode.missingArguments("No access to console port: host = $host, port = $port")
                 }
 
-                try {
+                authToken = arguments.getString(TestRunnerContract.emulatorAuthTokenArgumentName).orEmpty()
+                inetSocketAddress = InetSocketAddress(host, port)
+                AndroidDebugBridgeClientFactory().apply {
+                    coroutineContext = this@EmulatorConsoleRule.coroutineContext
+                }.build().use {
+                    client = it
                     base.evaluate()
-                } finally {
-                    client.socketFactory.close()
                 }
             }
         }

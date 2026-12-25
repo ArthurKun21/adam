@@ -73,6 +73,7 @@ internal fun MainScreen() {
     val state by viewModel.uiState.collectAsState()
 
     DisposableEffect(viewModel) {
+        viewModel.connect()
         onDispose {
             viewModel.close()
         }

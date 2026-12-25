@@ -1,10 +1,11 @@
 ---
-description: 'Use when writing or reviewing Kotlin branching and control flow: when expressions, guard conditions, sealed type exhaustiveness, smart casts, nullable branching, early returns, or replacing complex if/else chains.'
+description: 'Use when writing or reviewing Kotlin branching and control flow: when expressions, nested checks in a when branch, guard conditions, sealed type exhaustiveness, smart casts, nullable branching, early returns, or replacing complex if/else chains.'
 metadata:
     github-path: skills/kotlin-control-flow
-    github-ref: refs/tags/2026.10.26
+    github-ref: refs/tags/2026.12.24
     github-repo: https://github.com/chrisbanes/skills
-    github-tree-sha: 5e79acf3ef0a04e0d5a1fdd7edef214e3e9cc2fb
+    github-repo-id: "1236375183"
+    github-tree-sha: e31e748314b3552f0e0e246181d3e23c573b0772
 name: kotlin-control-flow
 ---
 # Kotlin control flow
@@ -31,28 +32,18 @@ branch, and let the compiler prove closed-domain coverage.
 
 3. Use a guard only on a subject `when`, after a primary condition, when the
    extra predicate belongs to that branch and an unguarded branch still handles
-   the primary condition. Put the guarded branch first. Split comma-separated
+   the primary condition. To flatten a nested predicate inside one supported
+   `when` branch, use the guarded subtype followed by its unguarded subtype.
+   Keep both outcomes and the smart casts in those branches. Split comma-separated
    conditions instead of guarding one of them. Guards are stable from Kotlin
    2.2. Honor an explicit `languageVersion` setting; otherwise the project's
    Kotlin version in its build file or version catalog is enough to confirm
    support, so do not decline a guard for lack of further proof.
 4. For a closed enum, Boolean, sealed type, or nullable closed type, name every
-   case and omit `else`. Match objects by value and class/data-class subtypes
-   with `is`. If the input is an open server/platform value or needs real
-   fallback/logging, keep `else`. Give each data-bearing subtype, including one
-   a catch-all collapses, its own `is` branch. When its data affects the
-   mapping or its safe handling, the finding or change must show the
-   smart-cast member access, even if the public value stays constant:
-
-   ```kotlin
-   is Outcome.Failed -> safeFailureLabel(outcome.reason)
-   ```
-
-   The `is` check smart-casts `outcome`, so the branch uses `reason` without a
-   cast; the helper name is illustrative. Naming cases alone, or sending callers
-   to inspect the original value, is not complete branch guidance. When the
-   data does not affect the result, keep the current value in that `is` branch;
-   do not invent a use of the data.
+   case and omit `else`; keep `else` for open server/platform input or a real
+   fallback. Give each data-bearing subtype, including one a catch-all hid, its
+   own `is` branch, and show how its payload is used through the smart cast
+   (`is Outcome.Failed -> label(outcome.reason)`) or why the mapping ignores it.
 5. Use an early return only when it removes invalid or nullable state from the
    main path. Keep nesting that expresses cleanup, transaction, or error
    handling.

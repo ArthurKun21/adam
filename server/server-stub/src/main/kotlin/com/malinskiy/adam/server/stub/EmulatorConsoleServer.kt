@@ -21,31 +21,20 @@ import com.malinskiy.adam.AndroidDebugBridgeClientFactory
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.aSocket
-import io.ktor.network.sockets.openReadChannel
-import io.ktor.network.sockets.openWriteChannel
 import io.ktor.network.sockets.toJavaAddress
 import io.ktor.util.network.port
-import io.ktor.utils.io.ByteReadChannel
-import io.ktor.utils.io.ByteWriteChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.newFixedThreadPoolContext
 import kotlinx.coroutines.runBlocking
 import java.io.Closeable
 import kotlin.coroutines.CoroutineContext
 import java.net.InetSocketAddress as JavaInetSocketAddress
 
 public class EmulatorConsoleServer : CoroutineScope, Closeable {
-    private val executionDispatcher by lazy {
-        newFixedThreadPoolContext(4, "EmulatorConsoleServer")
-    }
-    private val job = SupervisorJob()
-    override val coroutineContext: CoroutineContext
-        get() = executionDispatcher + job
+    private val handlers = ServerHandlers()
+    private val selector = SelectorManager(Dispatchers.IO)
+    override val coroutineContext: CoroutineContext get() = handlers.coroutineContext
 
     public var port: Int = 0
 
@@ -53,33 +42,29 @@ public class EmulatorConsoleServer : CoroutineScope, Closeable {
         block: suspend (ConsoleReadChannel, ConsoleWriteChannel) -> Unit,
     ): Pair<AndroidDebugBridgeClient, JavaInetSocketAddress> {
         val address = InetSocketAddress("127.0.0.1", port)
-        val server = aSocket(SelectorManager(Dispatchers.IO)).tcp().bind(address)
+        val server = aSocket(selector).tcp().bind(address)
         port = server.localAddress.toJavaAddress().port
 
-        async {
+        val client = AndroidDebugBridgeClientFactory().build()
+        handlers.serve {
             while (isActive) {
-                val socket = server.accept()
-                val input = socket.openReadChannel().toServerReadChannel()
-                val output = socket.openWriteChannel(autoFlush = true).toServerWriteChannel()
-
-                try {
-                    block(input, output)
-                } catch (e: Throwable) {
-                    e.printStackTrace()
-                } finally {
-                    output.flushAndClose()
-                    socket.close()
+                server.serveConnection { input, output ->
+                    block(ConsoleReadChannel(input), ConsoleWriteChannel(output))
                 }
             }
+        }.invokeOnCompletion {
+            server.close()
+            client.close()
         }
 
-        return Pair(AndroidDebugBridgeClientFactory().build(), JavaInetSocketAddress(address.hostname, port))
+        return client to JavaInetSocketAddress(address.hostname, port)
     }
 
     override fun close(): Unit = runBlocking {
-        job.cancelAndJoin()
+        try {
+            handlers.stop()
+        } finally {
+            selector.close()
+        }
     }
 }
-
-private fun ByteReadChannel.toServerReadChannel() = ConsoleReadChannel(this)
-private fun ByteWriteChannel.toServerWriteChannel() = ConsoleWriteChannel(this)

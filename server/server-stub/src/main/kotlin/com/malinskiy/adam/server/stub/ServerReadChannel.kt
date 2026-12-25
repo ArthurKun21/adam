@@ -20,16 +20,13 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import com.malinskiy.adam.Const
 import com.malinskiy.adam.exception.UnsupportedSyncProtocolException
-import com.malinskiy.adam.extension.toInt
 import com.malinskiy.adam.request.shell.v2.MessageType
 import com.malinskiy.adam.request.sync.v2.CompressionType
-import io.ktor.util.cio.writeChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readFully
-import io.ktor.utils.io.writeFully
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.coroutines.coroutineContext
 import io.ktor.utils.io.readByte as channelReadByte
 import io.ktor.utils.io.readInt as channelReadInt
 
@@ -43,12 +40,8 @@ public class ServerReadChannel(private val delegate: ByteReadChannel) : ByteRead
         delegate.readFully(dst, offset, offset + length)
     }
     public suspend fun receiveCommand(): String {
-        val bytes = ByteArray(4)
-        readFully(bytes, 0, 4)
-        val length = String(bytes, Const.DEFAULT_TRANSPORT_ENCODING).toInt(16)
-        val request = ByteArray(length)
-        readFully(request, 0, length)
-        return String(request, Const.DEFAULT_TRANSPORT_ENCODING)
+        val length = String(receiveProtocolMessage(), Const.DEFAULT_TRANSPORT_ENCODING).toInt(16)
+        return String(receiveBytes(length), Const.DEFAULT_TRANSPORT_ENCODING)
     }
 
     public suspend fun receiveBytes(length: Int): ByteArray {
@@ -57,180 +50,63 @@ public class ServerReadChannel(private val delegate: ByteReadChannel) : ByteRead
         return bytes
     }
 
-    public suspend fun receiveStat(): String {
-        val protocolMessage = receiveProtocolMessage()
-        val message = String(protocolMessage, Const.DEFAULT_TRANSPORT_ENCODING)
-        if (message != "STAT") {
-            throw RuntimeException(
-                "Unexpected protocol message $message",
-            )
-        }
-        val size = readIntLittleEndian()
-        val request = ByteArray(size)
-        readFully(request, 0, size)
-        return String(request, Const.DEFAULT_TRANSPORT_ENCODING)
+    public suspend fun receiveProtocolMessage(): ByteArray = receiveBytes(4)
+
+    private suspend fun expectMessage(expected: String) {
+        val message = String(receiveProtocolMessage(), Const.DEFAULT_TRANSPORT_ENCODING)
+        if (message != expected) throw RuntimeException("Unexpected protocol message $message, expected $expected")
     }
 
-    public suspend fun receiveStatV2(): String {
-        val protocolMessage = receiveProtocolMessage()
-        val message = String(protocolMessage, Const.DEFAULT_TRANSPORT_ENCODING)
-        if (message != "LST2") {
-            throw RuntimeException(
-                "Unexpected protocol message $message",
-            )
-        }
-        val size = readIntLittleEndian()
-        val request = ByteArray(size)
-        readFully(request, 0, size)
-        return String(request, Const.DEFAULT_TRANSPORT_ENCODING)
+    private suspend fun receiveString(): String =
+        String(receiveBytes(readIntLittleEndian()), Const.DEFAULT_TRANSPORT_ENCODING)
+
+    private suspend fun receivePath(command: String): String {
+        expectMessage(command)
+        return receiveString()
     }
 
-    public suspend fun receiveList(): String {
-        val protocolMessage = receiveProtocolMessage()
-        val message = String(protocolMessage, Const.DEFAULT_TRANSPORT_ENCODING)
-        if (message != "LIST") {
-            throw RuntimeException(
-                "Unexpected protocol message $message",
-            )
-        }
-        val size = readIntLittleEndian()
-        val request = ByteArray(size)
-        readFully(request, 0, size)
-        return String(request, Const.DEFAULT_TRANSPORT_ENCODING)
-    }
-
-    public suspend fun receiveListV2(): String {
-        val protocolMessage = receiveProtocolMessage()
-        val message = String(protocolMessage, Const.DEFAULT_TRANSPORT_ENCODING)
-        if (message != "LIS2") {
-            throw RuntimeException(
-                "Unexpected protocol message $message",
-            )
-        }
-        val size = readIntLittleEndian()
-        val request = ByteArray(size)
-        readFully(request, 0, size)
-        return String(request, Const.DEFAULT_TRANSPORT_ENCODING)
-    }
-
-    public suspend fun receiveSend(): String {
-        val protocolMessage = receiveProtocolMessage()
-        val message = String(protocolMessage, Const.DEFAULT_TRANSPORT_ENCODING)
-        if (message != "SEND") {
-            throw RuntimeException(
-                "Unexpected protocol message $message",
-            )
-        }
-        val size = readIntLittleEndian()
-        val request = ByteArray(size)
-        readFully(request, 0, size)
-        return String(request, Const.DEFAULT_TRANSPORT_ENCODING)
-    }
+    public suspend fun receiveStat(): String = receivePath("STAT")
+    public suspend fun receiveStatV2(): String = receivePath("LST2")
+    public suspend fun receiveList(): String = receivePath("LIST")
+    public suspend fun receiveListV2(): String = receivePath("LIS2")
+    public suspend fun receiveSend(): String = receivePath("SEND")
+    public suspend fun receiveRecv(): String = receivePath("RECV")
 
     public suspend fun receiveSendV2(): Triple<String, Int, Int> {
-        val protocolMessage = receiveProtocolMessage()
-        var message = String(protocolMessage, Const.DEFAULT_TRANSPORT_ENCODING)
-        if (message != "SND2") {
-            throw RuntimeException(
-                "Unexpected protocol message $message",
-            )
-        }
-        val size = readIntLittleEndian()
-        val request = ByteArray(size)
-        readFully(request, 0, size)
-
-        message = String(receiveProtocolMessage(), Const.DEFAULT_TRANSPORT_ENCODING)
-        if (message != "SND2") {
-            throw RuntimeException(
-                "Unexpected protocol message $message",
-            )
-        }
-        val mode = readIntLittleEndian()
-        val flags = readIntLittleEndian()
-        return Triple(String(request, Const.DEFAULT_TRANSPORT_ENCODING), mode, flags)
-    }
-
-    public suspend fun receiveProtocolMessage(): ByteArray {
-        val bytes = ByteArray(4)
-        readFully(bytes, 0, 4)
-        return bytes
-    }
-
-    public suspend fun receiveRecv(): String {
-        val protocolMessage = receiveProtocolMessage()
-        val message = String(protocolMessage, Const.DEFAULT_TRANSPORT_ENCODING)
-        if (message != "RECV") {
-            throw RuntimeException(
-                "Unexpected protocol message $message",
-            )
-        }
-
-        val size = readIntLittleEndian()
-        val request = ByteArray(size)
-        readFully(request, 0, size)
-        return String(request, Const.DEFAULT_TRANSPORT_ENCODING)
+        val path = receivePath("SND2")
+        expectMessage("SND2")
+        return Triple(path, readIntLittleEndian(), readIntLittleEndian())
     }
 
     public suspend fun receiveRecv2(): String {
-        val protocolMessage = receiveProtocolMessage()
-        var message = String(protocolMessage, Const.DEFAULT_TRANSPORT_ENCODING)
-        if (message != "RCV2") throw RuntimeException("Unexpected protocol message $message")
-
-        val size = readIntLittleEndian()
-        val request = ByteArray(size)
-        readFully(request, 0, size)
-
-        message = String(receiveProtocolMessage(), Const.DEFAULT_TRANSPORT_ENCODING)
-        if (message != "RCV2") throw RuntimeException("Unexpected protocol message $message")
-
+        val path = receivePath("RCV2")
+        expectMessage("RCV2")
         val flags = readIntLittleEndian()
-        val compression = CompressionType.values().find { it.toFlag() == flags }
+        val compression = CompressionType.entries.find { it.toFlag() == flags }
         if (compression != CompressionType.NONE) throw RuntimeException("Unexpected compression type $compression")
-
-        return String(request, Const.DEFAULT_TRANSPORT_ENCODING)
+        return path
     }
 
-    public suspend fun receiveFile(file: File): File {
-        val job = Job()
-        val channel = file.writeChannel(coroutineContext + job)
-        val headerBuffer = ByteArray(8)
+    public suspend fun receiveFile(file: File): File = withContext(Dispatchers.IO) {
         val dataBuffer = ByteArray(Const.MAX_FILE_PACKET_LENGTH)
-        try {
+        file.outputStream().buffered().use { output ->
             while (true) {
-                readFully(headerBuffer, 0, 8)
-                val header = headerBuffer.copyOfRange(0, 4)
-
-                when {
-                    header.contentEquals(Const.Message.DONE) -> {
-                        channel.flush()
-                        channel.flushAndClose()
-                        return file
-                    }
-
-                    header.contentEquals(Const.Message.DATA) -> {
-                        val available = headerBuffer.copyOfRange(4, 8).toInt()
-                        if (available > Const.MAX_FILE_PACKET_LENGTH) {
-                            throw UnsupportedSyncProtocolException()
-                        }
-                        readFully(dataBuffer, 0, available)
-                        channel.writeFully(dataBuffer, 0, available)
-                    }
-
-                    else -> throw RuntimeException("Something bad happened")
+                val header = receiveProtocolMessage()
+                val length = readIntLittleEndian()
+                if (header.contentEquals(Const.Message.DONE)) break
+                if (!header.contentEquals(Const.Message.DATA) || length !in 0..dataBuffer.size) {
+                    throw UnsupportedSyncProtocolException()
                 }
+                readFully(dataBuffer, 0, length)
+                output.write(dataBuffer, 0, length)
             }
-        } finally {
-            job.complete()
-            job.join()
         }
+        file
     }
 
     public suspend fun receiveShellV2Stdin(): String {
         readByte().apply { assertThat(this).isEqualTo(MessageType.STDIN.toValue().toByte()) }
-        val size = readIntLittleEndian()
-        val request = ByteArray(size)
-        readFully(request, 0, size)
-        return String(request, Const.DEFAULT_TRANSPORT_ENCODING)
+        return receiveString()
     }
 
     public suspend fun receiveShellV2StdinClose() {

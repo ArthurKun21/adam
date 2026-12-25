@@ -37,44 +37,24 @@ public class AdbServerExtension : BeforeEachCallback, AfterEachCallback {
         get() = server.client
 
     public fun session(block: suspend Session.() -> Unit) {
-        server.listen { input, output ->
-            val session = Session(input, output)
-            block(session)
-        }
+        server.session(block)
     }
 
     override fun beforeEach(context: ExtensionContext) {
         server = AndroidDebugBridgeServer()
         server.start()
 
-        setupServerField(context)
-        setupClientField(context)
-    }
+        val instance = context.requiredTestInstance
+        for (property in instance::class.memberProperties.filterIsInstance<KMutableProperty<*>>()) {
+            val type = property.returnType
+            when {
+                property.hasAnnotation<AdbServer>() && type.isSubtypeOf(AndroidDebugBridgeServer::class.createType()) ->
+                    property.setter.call(instance, server)
 
-    private fun setupServerField(context: ExtensionContext) {
-        val instance = context.testInstance.get()
-        instance::class.memberProperties
-            .filter {
-                it.hasAnnotation<AdbServer>() &&
-                    it.returnType.isSubtypeOf(AndroidDebugBridgeServer::class.createType())
+                property.hasAnnotation<AdbClient>() && type.isSubtypeOf(AndroidDebugBridgeClient::class.createType()) ->
+                    property.setter.call(instance, client)
             }
-            .filterIsInstance<KMutableProperty<*>>()
-            .forEach { prop ->
-                prop.setter.call(instance, server)
-            }
-    }
-
-    private fun setupClientField(context: ExtensionContext) {
-        val instance = context.testInstance.get()
-        instance::class.memberProperties
-            .filter {
-                it.hasAnnotation<AdbClient>() &&
-                    it.returnType.isSubtypeOf(AndroidDebugBridgeClient::class.createType())
-            }
-            .filterIsInstance<KMutableProperty<*>>()
-            .forEach { prop ->
-                prop.setter.call(instance, client)
-            }
+        }
     }
 
     override fun afterEach(context: ExtensionContext) {

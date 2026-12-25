@@ -22,9 +22,9 @@ import com.malinskiy.adam.AndroidDebugBridgeClientFactory
 import com.malinskiy.adam.android.contract.TestRunnerContract
 import com.malinskiy.adam.junit4.android.UnsafeAdbAccess
 import com.malinskiy.adam.junit4.android.rule.Mode
+import com.malinskiy.adam.junit4.android.rule.missingArguments
 import com.malinskiy.adam.junit4.android.rule.sandbox.SingleTargetAndroidDebugBridgeClient
 import kotlinx.coroutines.Dispatchers
-import org.junit.AssumptionViolatedException
 import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
@@ -53,30 +53,18 @@ public class AdbRule(
                 val adbHost = arguments.getString(TestRunnerContract.adbHostArgumentName)
                 val serial = arguments.getString(TestRunnerContract.deviceSerialArgumentName)
 
-                if (adbPort != null && adbHost != null && serial != null) {
-                    adbUnsafe = AndroidDebugBridgeClientFactory().apply {
-                        port = adbPort
-                        host = InetAddress.getByName(adbHost)
-                        coroutineContext = this@AdbRule.coroutineContext
-                    }.build()
-
-                    adb = SingleTargetAndroidDebugBridgeClient(adbUnsafe, serial)
-                } else {
-                    when (mode) {
-                        Mode.SKIP -> return
-
-                        Mode.ASSUME -> throw AssumptionViolatedException(
-                            "No access to adb port or device serial has been provided",
-                        )
-
-                        Mode.ASSERT -> throw AssertionError("No access to adb port or device serial has been provided")
-                    }
+                if (adbPort == null || adbHost == null || serial == null) {
+                    return mode.missingArguments("No access to adb port or device serial has been provided")
                 }
 
-                try {
+                AndroidDebugBridgeClientFactory().apply {
+                    port = adbPort
+                    host = InetAddress.getByName(adbHost)
+                    coroutineContext = this@AdbRule.coroutineContext
+                }.build().use { client ->
+                    adbUnsafe = client
+                    adb = SingleTargetAndroidDebugBridgeClient(client, serial)
                     base.evaluate()
-                } finally {
-                    adbUnsafe.socketFactory.close()
                 }
             }
         }

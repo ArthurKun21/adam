@@ -21,41 +21,30 @@ import com.malinskiy.adam.transport.SocketFactory
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.aSocket
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
-import java.util.concurrent.atomic.AtomicBoolean
 import io.ktor.network.sockets.InetSocketAddress as KtorInetSocketAddress
 
 public class KtorSocketFactory(
     private val connectTimeout: Long = 10_000,
     private val idleTimeout: Long = 30_000,
 ) : SocketFactory {
-    private val initialized = AtomicBoolean(false)
-    private val selectorManager: SelectorManager by lazy {
-        SelectorManager(Dispatchers.IO).also { initialized.set(true) }
-    }
+    private val selectorManager = lazy { SelectorManager(Dispatchers.IO) }
 
     override suspend fun tcp(socketAddress: InetSocketAddress, connectTimeout: Long?, idleTimeout: Long?): Socket {
         val address = KtorInetSocketAddress(socketAddress.hostName, socketAddress.port)
-        val ktorSocket = try {
-            withTimeout(connectTimeout ?: this@KtorSocketFactory.connectTimeout) {
-                aSocket(selectorManager)
-                    .tcp()
-                    .connect(address) {
-                        socketTimeout = idleTimeout ?: this@KtorSocketFactory.idleTimeout
-                    }
+        val ktorSocket = withTimeoutOrNull(connectTimeout ?: this.connectTimeout) {
+            aSocket(selectorManager.value).tcp().connect(address) {
+                socketTimeout = idleTimeout ?: this@KtorSocketFactory.idleTimeout
             }
-        } catch (e: TimeoutCancellationException) {
-            throw SocketTimeoutException("Timed out connecting to $socketAddress")
-        }
+        } ?: throw SocketTimeoutException("Timed out connecting to $socketAddress")
         return KtorSocket(ktorSocket)
     }
 
     override fun close() {
-        if (initialized.get()) {
-            selectorManager.close()
+        if (selectorManager.isInitialized()) {
+            selectorManager.value.close()
         }
     }
 }

@@ -26,24 +26,28 @@ public class ChanneledLogcatRequest(
     lastReboot: Boolean? = null,
     filters: List<LogcatFilterSpec> = emptyList(),
 ) : ChanneledShellCommandRequest(
-    cmd = "logcat" +
-        (
-            since?.let {
-                " -T ${since.text}"
-            } ?: ""
-            ) +
-        " ${modes.joinToString(separator = " ") { "-v $it" }}" +
-        if (buffers.isNotEmpty()) {
-            " ${buffers.joinToString(separator = " ") { "-b $it" }}"
-        } else {
-            ""
-        } +
-        "${pid?.let { " --pid=$it" } ?: ""}" +
-        "${lastReboot?.let { " -L" } ?: ""}" +
-        " ${filters.joinToString(separator = " ") { "${it.tag}:${it.level.name}" }}"
-            .trimEnd(),
+    cmd = logcatCommand(since, modes, buffers, pid, lastReboot, filters, dump = false),
     socketIdleTimeout = Long.MAX_VALUE,
 )
+
+internal fun logcatCommand(
+    since: LogcatSinceFormat?,
+    modes: List<LogcatReadMode>,
+    buffers: List<LogcatBuffer>,
+    pid: Long?,
+    lastReboot: Boolean?,
+    filters: List<LogcatFilterSpec>,
+    dump: Boolean,
+): String = buildString {
+    append("logcat")
+    if (dump) append(" -d")
+    if (since != null) append(if (dump) " -t " else " -T ").append(since.text)
+    for (mode in modes) append(" -v $mode")
+    for (buffer in buffers) append(" -b $buffer")
+    if (pid != null) append(" --pid=$pid")
+    if (lastReboot == true) append(" -L")
+    for (filter in filters) append(" ${filter.tag}:${filter.level.name}")
+}
 
 @Suppress("ktlint:standard:enum-entry-name-case")
 public enum class LogcatReadMode {

@@ -20,17 +20,11 @@ import com.malinskiy.adam.Const
 import com.malinskiy.adam.request.shell.v2.MessageType
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
-import io.ktor.utils.io.writeStringUtf8
-import java.nio.ByteBuffer
 import io.ktor.utils.io.writeByte as channelWriteByte
 import io.ktor.utils.io.writeInt as channelWriteInt
 import io.ktor.utils.io.writeLong as channelWriteLong
 
 public class ServerWriteChannel(private val delegate: ByteWriteChannel) : ByteWriteChannel by delegate {
-    private suspend fun write(request: ByteArray, length: Int? = null) {
-        delegate.writeFully(request, 0, length ?: request.size)
-    }
-
     public suspend fun writeIntLittleEndian(value: Int) {
         delegate.channelWriteInt(Integer.reverseBytes(value))
     }
@@ -52,7 +46,7 @@ public class ServerWriteChannel(private val delegate: ByteWriteChannel) : ByteWr
     }
 
     public suspend fun respond(request: ByteArray, length: Int? = null) {
-        write(request, length)
+        writeFully(request, 0, length ?: request.size)
     }
 
     public suspend fun respondOkay() {
@@ -116,8 +110,7 @@ public class ServerWriteChannel(private val delegate: ByteWriteChannel) : ByteWr
         writeIntLittleEndian(mode)
         writeIntLittleEndian(size)
         writeIntLittleEndian(lastModified)
-        writeIntLittleEndian(name.length)
-        writeStringUtf8(name)
+        respondStringV2(name)
     }
 
     public suspend fun respondListV2(
@@ -146,21 +139,14 @@ public class ServerWriteChannel(private val delegate: ByteWriteChannel) : ByteWr
         writeLongLittleEndian(atime.toLong())
         writeLongLittleEndian(mtime.toLong())
         writeLongLittleEndian(ctime.toLong())
-        writeIntLittleEndian(name.length)
-        writeStringUtf8(name)
+        respondStringV2(name)
     }
 
     public suspend fun respondStringV1(message: String) {
-        val lengthString = message.length.toString(16)
-        val prepend = 4 - lengthString.length
-        assert(prepend >= 0)
-        var size = ""
-        for (i in 0 until prepend) {
-            size += "0"
-        }
-        size += lengthString
-        writeFully(size.toByteArray(Const.DEFAULT_TRANSPORT_ENCODING))
-        writeFully(message.toByteArray(Const.DEFAULT_TRANSPORT_ENCODING))
+        val bytes = message.toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
+        require(bytes.size <= 0xffff) { "ADB string exceeds four hexadecimal length digits" }
+        respondStringRaw(bytes.size.toString(16).padStart(4, '0'))
+        writeFully(bytes)
     }
 
     public suspend fun respondStringV2(message: String) {
@@ -175,8 +161,7 @@ public class ServerWriteChannel(private val delegate: ByteWriteChannel) : ByteWr
 
     public suspend fun respondFail(message: String) {
         respond(Const.Message.FAIL)
-        writeIntLittleEndian(message.length)
-        respondStringRaw(message)
+        respondStringV2(message)
     }
 
     public suspend fun respondShellV1(stdout: String) {
@@ -191,7 +176,7 @@ public class ServerWriteChannel(private val delegate: ByteWriteChannel) : ByteWr
 
     public suspend fun respondShellV2Exit(exitCode: Int) {
         delegate.channelWriteByte(MessageType.EXIT.toValue().toByte())
-        delegate.channelWriteInt(1)
+        writeIntLittleEndian(1)
         delegate.channelWriteByte(exitCode.toByte())
     }
 
@@ -207,9 +192,11 @@ public class ServerWriteChannel(private val delegate: ByteWriteChannel) : ByteWr
 
     public suspend fun respondShellV2WindowSizeChange() {
         delegate.channelWriteByte(MessageType.WINDOW_SIZE_CHANGE.toValue().toByte())
+        writeIntLittleEndian(0)
     }
 
     public suspend fun respondShellV2Invalid() {
         delegate.channelWriteByte(MessageType.INVALID.toValue().toByte())
+        writeIntLittleEndian(0)
     }
 }

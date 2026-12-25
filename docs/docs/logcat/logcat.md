@@ -68,4 +68,6 @@ class ChanneledLogcatRequest(
 )
 ```
 
+Both requests add `-L` only when `lastReboot = true`. Leave it unset or pass `false` to read the current boot's logs.
+
 See the [official docs](https://developer.android.com/studio/command-line/logcat) for the meaning of these options.

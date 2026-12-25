@@ -17,12 +17,10 @@
 package com.malinskiy.adam.request.pkg
 
 import com.malinskiy.adam.extension.readTransportResponse
-import com.malinskiy.adam.io.AsyncFileReader
-import com.malinskiy.adam.io.copyTo
+import com.malinskiy.adam.extension.writeFile
 import com.malinskiy.adam.request.ComplexRequest
 import com.malinskiy.adam.request.ValidationResponse
 import com.malinskiy.adam.transport.Socket
-import com.malinskiy.adam.transport.use
 import kotlinx.coroutines.Dispatchers
 import java.io.File
 import kotlin.coroutines.CoroutineContext
@@ -34,26 +32,12 @@ public class LegacySideloadRequest(
     private val pkg: File,
     public val coroutineContext: CoroutineContext = Dispatchers.IO,
 ) : ComplexRequest<Boolean>() {
-    override fun validate(): ValidationResponse {
-        val message =
-            if (!pkg.exists()) {
-                ValidationResponse.packageShouldExist(pkg)
-            } else if (!pkg.isFile) {
-                ValidationResponse.packageShouldBeRegularFile(pkg)
-            } else {
-                null
-            }
-
-        return ValidationResponse(message == null, message)
-    }
+    override fun validate(): ValidationResponse = validateSideload(pkg)
 
     override fun serialize(): ByteArray = createBaseRequest("sideload:${pkg.length()}")
 
     override suspend fun readElement(socket: Socket): Boolean {
-        AsyncFileReader(pkg, coroutineContext = coroutineContext).use { reader ->
-            reader.start()
-            reader.copyTo(socket)
-        }
+        socket.writeFile(pkg, coroutineContext)
         return socket.readTransportResponse().okay
     }
 }

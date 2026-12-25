@@ -30,23 +30,42 @@ import io.ktor.network.sockets.toJavaAddress
 import io.ktor.util.network.port
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.newFixedThreadPoolContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 
-public class AndroidDebugBridgeServer : CoroutineScope {
-    private val executionDispatcher by lazy {
-        newFixedThreadPoolContext(4, "AndroidDebugBridgeServer")
-    }
+internal class ServerHandlers : CoroutineScope {
     private val job = SupervisorJob()
-    override val coroutineContext: CoroutineContext
-        get() = executionDispatcher + job
+    private val failure = AtomicReference<Throwable?>()
+    override val coroutineContext: CoroutineContext = Dispatchers.IO.limitedParallelism(4) + job
+
+    fun serve(block: suspend CoroutineScope.() -> Unit) = launch {
+        try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            // Report handler failures on the test thread, including assertions during shutdown.
+            if (isActive || error is AssertionError) failure.compareAndSet(null, error)
+        }
+    }
+
+    suspend fun stop() {
+        job.cancelAndJoin()
+        failure.getAndSet(null)?.let { throw it }
+    }
+}
+
+public class AndroidDebugBridgeServer : CoroutineScope {
+    private val handlers = ServerHandlers()
+    override val coroutineContext: CoroutineContext get() = handlers.coroutineContext
 
     public val client: AndroidDebugBridgeClient by lazy {
         AndroidDebugBridgeClientFactory().apply {
@@ -62,76 +81,63 @@ public class AndroidDebugBridgeServer : CoroutineScope {
     public fun start(): AndroidDebugBridgeClient {
         val address = InetSocketAddress("127.0.0.1", port)
         selector = SelectorManager(Dispatchers.IO)
-        server = runBlocking { aSocket(selector).tcp().bind(address) }
+        server = try {
+            runBlocking { aSocket(selector).tcp().bind(address) }
+        } catch (error: Throwable) {
+            selector.close()
+            throw error
+        }
         port = server.localAddress.toJavaAddress().port
 
         return client
     }
 
     public fun session(block: suspend Session.() -> Unit) {
-        listen { input, output ->
-            val session = Session(input, output)
-            block(session)
-        }
+        listen { input, output -> Session(input, output).block() }
     }
 
     public fun multipleSessions(block: suspend Expectation.() -> Unit) {
-        async {
-            val expectation = Expectation()
-            block(expectation)
-
+        handlers.serve {
+            val expectation = Expectation().apply { block() }
             while (isActive) {
-                val socket = server.accept()
-                val input = socket.openReadChannel().toServerReadChannel()
-                val output = socket.openWriteChannel(autoFlush = true).toServerWriteChannel()
-
-                try {
-                    val session = Session(input, output)
-                    if (!expectation.select(session)) {
-                        throw RuntimeException("No handler registered for request")
-                    }
-                } catch (e: Throwable) {
-                    e.printStackTrace()
-                } finally {
-                    output.flushAndClose()
-                    socket.close()
+                server.serveConnection { input, output ->
+                    val session = Session(ServerReadChannel(input), ServerWriteChannel(output))
+                    check(expectation.select(session)) { "No handler registered for request" }
                 }
             }
         }
     }
 
     public fun listen(block: suspend (input: ServerReadChannel, output: ServerWriteChannel) -> Unit) {
-        async {
-            try {
-                val socket = server.accept()
-                val input = socket.openReadChannel().toServerReadChannel()
-                val output = socket.openWriteChannel(autoFlush = true).toServerWriteChannel()
-
-                try {
-                    block(input, output)
-                } catch (e: Throwable) {
-                    e.printStackTrace()
-                } finally {
-                    output.flushAndClose()
-                    socket.close()
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+        handlers.serve {
+            server.serveConnection { input, output -> block(ServerReadChannel(input), ServerWriteChannel(output)) }
         }
     }
 
     public suspend fun dispose() {
-        if (job.isActive) {
-            job.complete()
-            job.children.iterator().forEach {
-                if (!it.isCancelled) job.cancelChildren()
+        try {
+            handlers.stop()
+        } finally {
+            if (::server.isInitialized) {
+                server.close()
+                client.close()
             }
-            job.join()
+            if (::selector.isInitialized) selector.close()
         }
-        selector.close()
     }
 }
 
-private fun ByteReadChannel.toServerReadChannel() = ServerReadChannel(this)
-private fun ByteWriteChannel.toServerWriteChannel() = ServerWriteChannel(this)
+internal suspend fun ServerSocket.serveConnection(block: suspend (ByteReadChannel, ByteWriteChannel) -> Unit) {
+    val socket = accept()
+    try {
+        val input = socket.openReadChannel()
+        val output = socket.openWriteChannel(autoFlush = true)
+        try {
+            block(input, output)
+        } finally {
+            output.flushAndClose()
+        }
+    } finally {
+        socket.close()
+    }
+}

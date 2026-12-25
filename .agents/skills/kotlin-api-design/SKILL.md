@@ -2,8 +2,9 @@
 description: Use when designing or reviewing Kotlin function ownership, member or extension functions, factories, single-field domain types, value classes, data classes, Kotlin Multiplatform expect/actual declarations, or platform service boundaries.
 metadata:
     github-path: skills/kotlin-api-design
-    github-ref: refs/tags/2026.10.26
+    github-ref: refs/tags/2026.12.24
     github-repo: https://github.com/chrisbanes/skills
+    github-repo-id: "1236375183"
     github-tree-sha: c539977b09aa0c5b0962bf4c64b47005c6e5a5d7
 name: kotlin-api-design
 ---

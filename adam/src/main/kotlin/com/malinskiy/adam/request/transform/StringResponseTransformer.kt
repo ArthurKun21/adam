@@ -17,16 +17,16 @@
 package com.malinskiy.adam.request.transform
 
 import com.malinskiy.adam.Const
+import java.io.ByteArrayOutputStream
 
 public class StringResponseTransformer : ResponseTransformer<String> {
     override suspend fun process(bytes: ByteArray, offset: Int, limit: Int) {
-        val part = String(bytes, 0, limit, Const.DEFAULT_TRANSPORT_ENCODING)
-        builder.append(part)
+        builder.write(bytes, offset, limit)
     }
 
-    private val builder = StringBuilder()
+    private val builder = ByteArrayOutputStream()
 
-    override fun transform(): String {
-        return builder.toString().trim()
-    }
+    internal fun rawOutput(): String = builder.toString(Const.DEFAULT_TRANSPORT_ENCODING.name())
+
+    override fun transform(): String = rawOutput().trim()
 }

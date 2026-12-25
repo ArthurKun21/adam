@@ -31,20 +31,9 @@ public enum class Status(public val value: Int) {
     UNKNOWN(6666),
     ;
 
-    public fun isTerminal(): Boolean = value < 0
+    public fun isTerminal(): Boolean = value <= 0
 
     public companion object {
-        public fun valueOf(value: Int?): Status {
-            return when (value) {
-                0 -> SUCCESS
-                1 -> START
-                2 -> IN_PROGRESS
-                -1 -> ERROR
-                -2 -> FAILURE
-                -3 -> IGNORED
-                -4 -> ASSUMPTION_FAILURE
-                else -> UNKNOWN
-            }
-        }
+        public fun valueOf(value: Int?): Status = entries.firstOrNull { it.value == value } ?: UNKNOWN
     }
 }

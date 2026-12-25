@@ -36,7 +36,6 @@ public class InstrumentationResponseTransformer : ProgressiveResponseTransformer
 
     private var startReported = false
     private var finishReported = false
-    private var finished = false
     private var testsExpected = 0
     private var testsExecuted = 0
     private var testMetrics = linkedMapOf<String, String>()
@@ -44,17 +43,13 @@ public class InstrumentationResponseTransformer : ProgressiveResponseTransformer
     override suspend fun process(bytes: ByteArray, offset: Int, limit: Int): List<TestEvent>? {
         buffer.append(String(bytes, offset, limit, Const.DEFAULT_TRANSPORT_ENCODING))
 
-        var result: MutableList<TestEvent>? = null
+        val result = mutableListOf<TestEvent>()
         while (true) {
             val atom = findAtom() ?: break
-            parse(atom)?.let { events ->
-                val localResult = result ?: mutableListOf()
-                localResult.addAll(events)
-                result = localResult
-            }
+            parse(atom)?.let(result::addAll)
         }
 
-        return result
+        return result.ifEmpty { null }
     }
 
     private fun findAtom(): List<String>? {
@@ -82,20 +77,15 @@ public class InstrumentationResponseTransformer : ProgressiveResponseTransformer
     override fun transform(): List<TestEvent>? {
         if (finishReported) return null
 
-        return if (!startReported) {
-            buffer.insert(0, "No test results\n")
-            listOf(TestRunFailed(buffer.trim().toString()))
-        } else if (testsExpected > testsExecuted) {
-            listOf(TestRunFailed("Test run failed to complete. Expected $testsExpected tests, executed $testsExecuted"))
-        } else {
-            val events = mutableListOf<TestEvent>()
-            if (!startReported) {
-                events.add(TestRunStartedEvent(0))
-            }
+        finishReported = true
+        return when {
+            !startReported -> listOf(TestRunFailed("No test results\n$buffer".trim()))
 
-            events.add(TestRunEnded(0, emptyMap()))
-            finishReported = true
-            events
+            testsExpected > testsExecuted -> listOf(
+                TestRunFailed("Test run failed to complete. Expected $testsExpected tests, executed $testsExecuted"),
+            )
+
+            else -> listOf(TestRunEnded(0, emptyMap()))
         }
     }
 
@@ -106,15 +96,7 @@ public class InstrumentationResponseTransformer : ProgressiveResponseTransformer
                 parseStatusCode(last, atom.subList(0, atom.size - 1))
             }
 
-            last.startsWith(TokenType.INSTRUMENTATION_CODE.name) -> {
-                finished = true
-                parseInstrumentationCode(last, atom)
-            }
-
-            last.startsWith(TokenType.INSTRUMENTATION_FAILED.name) -> {
-                finished = true
-                null
-            }
+            last.startsWith(TokenType.INSTRUMENTATION_CODE.name) -> parseInstrumentationCode(last, atom)
 
             else -> null
         }
@@ -127,96 +109,48 @@ public class InstrumentationResponseTransformer : ProgressiveResponseTransformer
      * -1 - other exceptions
      */
     private fun parseStatusCode(last: String, atom: List<String>): List<TestEvent>? {
-        val value = last.substring(TokenType.INSTRUMENTATION_STATUS_CODE.name.length + 1).trim()
+        val status = Status.valueOf(last.substringAfter(':', "").trim().toIntOrNull())
+        if (status == Status.UNKNOWN) return null
         val parameters: Map<String, String> = atom.toMap()
 
         val events = mutableListOf<TestEvent>()
-        /**
-         * Send [TestRunStartedEvent] if not done yet
-         */
         if (!startReported) {
-            val tests = parameters["numtests"]?.toInt()
-            tests?.let {
+            parameters["numtests"]?.toIntOrNull()?.let {
                 events.add(TestRunStartedEvent(it))
-                testsExpected = tests
+                testsExpected = it
             }
             startReported = true
         }
 
-        when (Status.valueOf(value.toIntOrNull())) {
-            Status.SUCCESS -> {
-                val className = parameters["class"]
-                val testName = parameters["test"]
-                if (className != null && testName != null) {
-                    events.add(TestEnded(TestIdentifier(className, testName), testMetrics))
-                    testMetrics = linkedMapOf()
-                }
-                testsExecuted += 1
-            }
+        val className = parameters["class"]
+        val testName = parameters["test"]
+        val id = if (className != null && testName != null) TestIdentifier(className, testName) else null
+        val stack = parameters["stack"]
+        when (status) {
+            Status.START -> if (id != null) events.add(TestStarted(id))
 
-            Status.START -> {
-                val className = parameters["class"]
-                val testName = parameters["test"]
-                if (className != null && testName != null) {
-                    events.add(TestStarted(TestIdentifier(className, testName)))
-                }
-            }
-
-            Status.IN_PROGRESS -> {
-                testMetrics.putAll(parameters.filterKeys { !KNOWN_KEYS.contains(it) })
-            }
+            Status.IN_PROGRESS -> testMetrics.putAll(parameters.filterKeys { it !in KNOWN_KEYS })
 
             Status.ERROR, Status.FAILURE -> {
-                val className = parameters["class"]
-                val testName = parameters["test"]
-                val stack = parameters["stack"]
-                val stream = parameters["stream"]
-                if (stack != null) {
-                    if (className != null && testName != null) {
-                        val id = TestIdentifier(className, testName)
-                        events.add(TestFailed(id, stack))
-                        events.add(TestEnded(id, testMetrics))
-                        testMetrics = linkedMapOf()
-                    } else {
-                        events.add(TestRunFailing(error = stream ?: "Unexpected failure during execution", stack))
-                    }
+                if (id != null) {
+                    events.add(TestFailed(id, stack.orEmpty()))
+                } else if (stack != null) {
+                    events.add(TestRunFailing(parameters["stream"] ?: "Unexpected failure during execution", stack))
                 }
-                testsExecuted += 1
             }
 
-            Status.IGNORED -> {
-                val className = parameters["class"]
-                val testName = parameters["test"]
-                if (className != null && testName != null) {
-                    val id = TestIdentifier(className, testName)
-                    events.add(TestIgnored(id))
-                    events.add(TestEnded(id, testMetrics))
-                    testMetrics = linkedMapOf()
-                }
-                testsExecuted += 1
-            }
+            Status.IGNORED -> if (id != null) events.add(TestIgnored(id))
 
-            Status.ASSUMPTION_FAILURE -> {
-                val className = parameters["class"]
-                val testName = parameters["test"]
-                val stack = parameters["stack"]
-                if (className != null && testName != null && stack != null) {
-                    val id = TestIdentifier(className, testName)
-                    events.add(TestAssumptionFailed(id, stack))
-                    events.add(TestEnded(id, testMetrics))
-                    testMetrics = linkedMapOf()
-                }
-                testsExecuted += 1
-            }
+            Status.ASSUMPTION_FAILURE -> if (id != null) events.add(TestAssumptionFailed(id, stack.orEmpty()))
 
-            Status.UNKNOWN -> TODO()
+            Status.SUCCESS, Status.UNKNOWN -> Unit
         }
-
-        return if (events.isNotEmpty()) {
-            events
-        } else {
-            null
+        if (status.isTerminal()) {
+            if (id != null) events.add(TestEnded(id, testMetrics))
+            testMetrics = linkedMapOf()
+            testsExecuted++
         }
+        return events.ifEmpty { null }
     }
 
     /**
@@ -228,47 +162,18 @@ public class InstrumentationResponseTransformer : ProgressiveResponseTransformer
         last: String,
         atom: List<String>,
     ): List<TestEvent>? {
-        val value = last.substring(TokenType.INSTRUMENTATION_CODE.name.length + 1).trim()
-        val code = value.toIntOrNull()
-        return when (Status.valueOf(code)) {
-            Status.ERROR -> {
-                var time = 0L
-                val parameters = atom.filterNot { it == last }.toMap("INSTRUMENTATION_RESULT:")
-                parameters["stream"]?.lines()?.forEach { line ->
-                    when {
-                        line.startsWith("Time: ") -> {
-                            time = line.substring(6).toDoubleOrNull()?.times(1000)?.toLong() ?: 0L
-                        }
-                    }
-                }
-
-                val metrics = parameters.filterKeys { !KNOWN_KEYS.contains(it) }
-
-                finishReported = true
-                listOf(TestRunEnded(time, metrics))
-            }
-
-            else -> {
-                finishReported = true
-                var shortMessage: String? = null
-                var time = 0L
-                atom.forEach { line ->
-                    when {
-                        line.startsWith("INSTRUMENTATION_RESULT: shortMsg=") -> {
-                            shortMessage = line.substring(33)
-                        }
-
-                        line.startsWith("Time: ") -> {
-                            time = line.substring(6).toDoubleOrNull()?.times(1000)?.toLong() ?: 0L
-                        }
-                    }
-                }
-                listOf(
-                    TestRunFailed(shortMessage ?: "Unexpected INSTRUMENTATION_CODE: $code"),
-                    TestRunEnded(time, emptyMap()),
-                )
-            }
+        finishReported = true
+        val code = last.substringAfter(':', "").trim().toIntOrNull()
+        val time = atom.lastOrNull { it.startsWith("Time: ") }
+            ?.removePrefix("Time: ")?.toDoubleOrNull()?.times(1000)?.toLong() ?: 0L
+        val parameters = atom.dropLast(1).toMap("INSTRUMENTATION_RESULT:")
+        if (code == -1) {
+            return listOf(TestRunEnded(time, parameters.filterKeys { it !in KNOWN_KEYS }))
         }
+        return listOf(
+            TestRunFailed(parameters["shortMsg"] ?: "Unexpected INSTRUMENTATION_CODE: $code"),
+            TestRunEnded(time, emptyMap()),
+        )
     }
 
     public companion object {
@@ -286,7 +191,7 @@ private fun List<String>.toMap(delimiter: String = "INSTRUMENTATION_STATUS: "): 
         val trimmed = it.trim()
         val delimiterIndex = trimmed.indexOf('=')
 
-        if (delimiterIndex + 1 >= trimmed.length) return@mapNotNull null
+        if (delimiterIndex <= 0 || delimiterIndex + 1 >= trimmed.length) return@mapNotNull null
 
         Pair(trimmed.substring(0, delimiterIndex), trimmed.substring(delimiterIndex + 1, trimmed.length))
     }.toMap()

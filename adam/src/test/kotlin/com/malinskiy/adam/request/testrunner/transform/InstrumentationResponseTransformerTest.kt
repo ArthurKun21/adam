@@ -19,337 +19,87 @@ package com.malinskiy.adam.request.testrunner.transform
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
-import com.malinskiy.adam.Const
 import com.malinskiy.adam.request.testrunner.TestEvent
+import com.malinskiy.adam.request.testrunner.TestIdentifier
 import com.malinskiy.adam.request.testrunner.TestRunFailed
+import com.malinskiy.adam.request.testrunner.TestStarted
 import com.malinskiy.adam.request.transform.InstrumentationResponseTransformer
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 class InstrumentationResponseTransformerTest {
+    @Test fun testSingleFailure() = checkLog(3, ::lines)
 
-    @Test
-    fun testSingleFailure() {
-        runBlocking {
-            val transformer = InstrumentationResponseTransformer()
+    @Test fun testComplex1() = checkLog(2, ::lines)
 
-            val lines = javaClass.getResourceAsStream("/instrumentation/log_3.input").reader().readLines()
+    @Test fun testComplex2() = checkLog(1, ::lines)
 
-            val events = mutableListOf<TestEvent>()
-            for (line in lines) {
-                val bytes = (line + '\n').toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-                transformer.process(bytes, 0, bytes.size)?.let {
-                    events.addAll(it)
-                }
-            }
-            transformer.transform()?.let { events.addAll(it) }
+    @Test fun testIncompleteTests() = checkLog(4, ::lines)
 
-            assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-                .isEqualTo(
-                    javaClass.getResourceAsStream("/instrumentation/log_3.expected").reader().readText().trimEnd(),
-                )
-        }
-    }
+    @Test fun testIncompleteTests2() = checkLog(5, ::lines)
 
-    @Test
-    fun testComplex1() {
-        runBlocking {
-            val transformer = InstrumentationResponseTransformer()
+    @Test fun testOtherFailure() = checkLog(6, ::lines)
 
-            val lines = javaClass.getResourceAsStream("/instrumentation/log_2.input").reader().readLines()
+    @Test fun testSingleBlock() = checkLog(7)
 
-            val events = mutableListOf<TestEvent>()
-            for (line in lines) {
-                val bytes = (line + '\n').toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-                transformer.process(bytes, 0, bytes.size)?.let {
-                    events.addAll(it)
-                }
-            }
-            transformer.transform()?.let { events.addAll(it) }
+    @Test fun testFailureHandling() = checkLog(8)
 
-            assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-                .isEqualTo(
-                    javaClass.getResourceAsStream("/instrumentation/log_2.expected").reader().readText().trimEnd(),
-                )
-        }
-    }
+    @Test fun testMetrics() = checkLog(9)
 
-    @Test
-    fun testComplex2() {
-        runBlocking {
-            val transformer = InstrumentationResponseTransformer()
+    @Test fun testRunMetrics() = checkLog(10)
 
-            val lines = javaClass.getResourceAsStream("/instrumentation/log_1.input").reader().readLines()
+    @Test fun testSingleTestMetric() = checkLog(11)
 
-            val events = mutableListOf<TestEvent>()
-            for (line in lines) {
-                val bytes = (line + '\n').toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-                transformer.process(bytes, 0, bytes.size)?.let {
-                    events.addAll(it)
-                }
-            }
-            transformer.transform()?.let { events.addAll(it) }
+    @Test fun testSingleIgnoredTest() = checkLog(12)
 
-            assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-                .isEqualTo(
-                    javaClass.getResourceAsStream("/instrumentation/log_1.expected").reader().readText().trimEnd(),
-                )
-        }
-    }
+    @Test fun missingListenerTest() = checkLog(13)
 
     @Test
     fun testNoResultsReported() {
-        runBlocking {
-            val transformer = InstrumentationResponseTransformer()
-            val list = transformer.transform()
-            assertThat(list!!).containsExactly(TestRunFailed("No test results"))
+        assertThat(InstrumentationResponseTransformer().transform().orEmpty()).containsExactly(
+            TestRunFailed("No test results"),
+        )
+    }
+
+    @Test
+    fun testBufferFraming() = checkLog(6) { text ->
+        lines(text).flatMap {
+            val split = 7 * (it.length - 1) / 8
+            listOf(it.take(split), it.drop(split))
         }
     }
 
     @Test
-    fun testIncompleteTests() {
-        runBlocking {
-            val transformer = InstrumentationResponseTransformer()
-
-            val lines = javaClass.getResourceAsStream("/instrumentation/log_4.input").reader().readLines()
-
-            val events = mutableListOf<TestEvent>()
-            for (line in lines) {
-                val bytes = (line + '\n').toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-                transformer.process(bytes, 0, bytes.size)?.let {
-                    events.addAll(it)
-                }
-            }
-            transformer.transform()?.let { events.addAll(it) }
-
-            assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-                .isEqualTo(
-                    javaClass.getResourceAsStream("/instrumentation/log_4.expected").reader().readText().trimEnd(),
-                )
-        }
+    fun testWindowsLineEnding() = checkLog(3) { text ->
+        lines(text).map { it.replace("\n", "\r\n") }
     }
 
     @Test
-    fun testIncompleteTests2() {
-        runBlocking {
-            val transformer = InstrumentationResponseTransformer()
+    fun testUnknownAndMalformedFieldsDoNotLoseTheNextTest() = runBlocking {
+        val bytes = """
+            INSTRUMENTATION_STATUS_CODE: 777
+            INSTRUMENTATION_STATUS: numtests=?
+            INSTRUMENTATION_STATUS: malformed
+            INSTRUMENTATION_STATUS: class=Demo
+            INSTRUMENTATION_STATUS: test=works
+            INSTRUMENTATION_STATUS_CODE: 1
 
-            val lines = javaClass.getResourceAsStream("/instrumentation/log_5.input").reader().readLines()
-
-            val events = mutableListOf<TestEvent>()
-            for (line in lines) {
-                val bytes = (line + '\n').toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-                transformer.process(bytes, 0, bytes.size)?.let {
-                    events.addAll(it)
-                }
-            }
-            transformer.transform()?.let { events.addAll(it) }
-
-            assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-                .isEqualTo(
-                    javaClass.getResourceAsStream("/instrumentation/log_5.expected").reader().readText().trimEnd(),
-                )
-        }
+        """.trimIndent().toByteArray()
+        val events = InstrumentationResponseTransformer().process(bytes, 0, bytes.size)
+        assertThat(events.orEmpty()).containsExactly(TestStarted(TestIdentifier("Demo", "works")))
     }
 
-    /**
-     * This is purely theoretical scenario since this hasn't been observed in practice but is possible
-     */
-    @Test
-    fun testOtherFailure() = runBlocking {
+    private fun lines(text: String): List<String> = text.reader().readLines().map { "$it\n" }
+
+    private fun checkLog(number: Int, chunks: (String) -> List<String> = { listOf(it) }) = runBlocking {
         val transformer = InstrumentationResponseTransformer()
-
-        val lines = javaClass.getResourceAsStream("/instrumentation/log_6.input").reader().readLines()
-
+        val path = "/instrumentation/log_$number"
         val events = mutableListOf<TestEvent>()
-        for (line in lines) {
-            val bytes = (line + '\n').toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-            transformer.process(bytes, 0, bytes.size)?.let {
-                events.addAll(it)
-            }
+        for (chunk in chunks(javaClass.getResource("$path.input").readText())) {
+            val bytes = chunk.toByteArray()
+            events.addAll(transformer.process(bytes, 0, bytes.size).orEmpty())
         }
-        transformer.transform()?.let { events.addAll(it) }
-
-        val expected = javaClass
-            .getResourceAsStream("/instrumentation/log_6.expected")
-            .reader()
-            .readText()
-            .trimEnd()
-            .trimEnd()
-
-        assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-            .isEqualTo(expected)
-    }
-
-    @Test
-    fun testBufferFraming() = runBlocking {
-        val transformer = InstrumentationResponseTransformer()
-
-        val lines = javaClass
-            .getResourceAsStream("/instrumentation/log_6.input")
-            .reader()
-            .readLines()
-
-        val events = mutableListOf<TestEvent>()
-        for (line in lines) {
-            val part1 = line.substring(0, 7 * line.length / 8)
-            val part2 = line.substring(
-                7 * line.length / 8,
-                line.length,
-            )
-            val bytes1 = (part1).toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-            val bytes2 = (part2 + '\n').toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-            transformer.process(bytes1, 0, bytes1.size)?.let {
-                events.addAll(it)
-            }
-            transformer.process(bytes2, 0, bytes2.size)?.let {
-                events.addAll(it)
-            }
-        }
-        transformer.transform()?.let { events.addAll(it) }
-
-        val expected = javaClass
-            .getResourceAsStream("/instrumentation/log_6.expected")
-            .reader()
-            .readText()
-            .trimEnd()
-            .trimEnd()
-
-        assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-            .isEqualTo(expected)
-    }
-
-    /**
-     * \r\n
-     */
-    @Test
-    fun testWindowsLineEnding() = runBlocking {
-        val transformer = InstrumentationResponseTransformer()
-
-        val lines = javaClass.getResourceAsStream("/instrumentation/log_3.input").reader().readLines()
-
-        val events = mutableListOf<TestEvent>()
-        for (line in lines) {
-            val bytes = (line + "\r\n").toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-            transformer.process(bytes, 0, bytes.size)?.let {
-                events.addAll(it)
-            }
-        }
-        transformer.transform()?.let { events.addAll(it) }
-
-        assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-            .isEqualTo(javaClass.getResourceAsStream("/instrumentation/log_3.expected").reader().readText().trimEnd())
-    }
-
-    @Test
-    fun testSingleBlock() = runBlocking {
-        val transformer = InstrumentationResponseTransformer()
-        val lines = javaClass.getResourceAsStream("/instrumentation/log_7.input").reader().readText()
-
-        val events = mutableListOf<TestEvent>()
-        val bytes = (lines).toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-        transformer.process(bytes, 0, bytes.size)?.let {
-            events.addAll(it)
-        }
-        transformer.transform()?.let { events.addAll(it) }
-
-        assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-            .isEqualTo(javaClass.getResourceAsStream("/instrumentation/log_7.expected").reader().readText().trimEnd())
-    }
-
-    @Test
-    fun testFailureHandling() = runBlocking {
-        val transformer = InstrumentationResponseTransformer()
-        val lines = javaClass.getResourceAsStream("/instrumentation/log_8.input").reader().readText()
-
-        val events = mutableListOf<TestEvent>()
-        val bytes = (lines).toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-        transformer.process(bytes, 0, bytes.size)?.let {
-            events.addAll(it)
-        }
-        transformer.transform()?.let { events.addAll(it) }
-
-        assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-            .isEqualTo(javaClass.getResourceAsStream("/instrumentation/log_8.expected").reader().readText().trimEnd())
-    }
-
-    @Test
-    fun testMetrics() = runBlocking {
-        val transformer = InstrumentationResponseTransformer()
-        val lines = javaClass.getResourceAsStream("/instrumentation/log_9.input").reader().readText()
-
-        val events = mutableListOf<TestEvent>()
-        val bytes = (lines).toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-        transformer.process(bytes, 0, bytes.size)?.let {
-            events.addAll(it)
-        }
-        transformer.transform()?.let { events.addAll(it) }
-
-        assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-            .isEqualTo(javaClass.getResourceAsStream("/instrumentation/log_9.expected").reader().readText().trimEnd())
-    }
-
-    @Test
-    fun testRunMetrics() = runBlocking {
-        val transformer = InstrumentationResponseTransformer()
-        val lines = javaClass.getResourceAsStream("/instrumentation/log_10.input").reader().readText()
-
-        val events = mutableListOf<TestEvent>()
-        val bytes = (lines).toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-        transformer.process(bytes, 0, bytes.size)?.let {
-            events.addAll(it)
-        }
-        transformer.transform()?.let { events.addAll(it) }
-
-        assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-            .isEqualTo(javaClass.getResourceAsStream("/instrumentation/log_10.expected").reader().readText().trimEnd())
-    }
-
-    @Test
-    fun testSingleTestMetric() = runBlocking {
-        val transformer = InstrumentationResponseTransformer()
-        val lines = javaClass.getResourceAsStream("/instrumentation/log_11.input").reader().readText()
-
-        val events = mutableListOf<TestEvent>()
-        val bytes = (lines).toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-        transformer.process(bytes, 0, bytes.size)?.let {
-            events.addAll(it)
-        }
-        transformer.transform()?.let { events.addAll(it) }
-
-        assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-            .isEqualTo(javaClass.getResourceAsStream("/instrumentation/log_11.expected").reader().readText().trimEnd())
-    }
-
-    @Test
-    fun testSingleIgnoredTest() = runBlocking {
-        val transformer = InstrumentationResponseTransformer()
-        val lines = javaClass.getResourceAsStream("/instrumentation/log_12.input").reader().readText()
-
-        val events = mutableListOf<TestEvent>()
-        val bytes = (lines).toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-        transformer.process(bytes, 0, bytes.size)?.let {
-            events.addAll(it)
-        }
-        transformer.transform()?.let { events.addAll(it) }
-
-        assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-            .isEqualTo(javaClass.getResourceAsStream("/instrumentation/log_12.expected").reader().readText().trimEnd())
-    }
-
-    @Test
-    fun missingListenerTest() = runBlocking {
-        val transformer = InstrumentationResponseTransformer()
-        val lines = javaClass.getResourceAsStream("/instrumentation/log_13.input").reader().readText()
-
-        val events = mutableListOf<TestEvent>()
-        val bytes = (lines).toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-        transformer.process(bytes, 0, bytes.size)?.let {
-            events.addAll(it)
-        }
-        transformer.transform()?.let { events.addAll(it) }
-
-        assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
-            .isEqualTo(javaClass.getResourceAsStream("/instrumentation/log_13.expected").reader().readText().trimEnd())
+        events.addAll(transformer.transform().orEmpty())
+        assertThat(events.joinToString("\n")).isEqualTo(javaClass.getResource("$path.expected").readText().trimEnd())
     }
 }

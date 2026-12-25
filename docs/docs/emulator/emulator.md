@@ -34,7 +34,7 @@ val output: String = adb.execute(
 )
 ```
 
-This request is different from the other requests: it connects directly to the emulator instead of the ADB server. It works like the ADB server requests and shares the socket creation logic with them.
+`EmulatorCommandRequest` connects directly to the emulator console. By default, it removes the console greeting and authentication acknowledgement, preserving the command output and line endings. Pass `cleanResponse = false` to receive the full console transcript.
 
 ## Run gRPC bridge commands
 

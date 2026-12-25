@@ -2,9 +2,10 @@
 description: Use when designing or reviewing reusable Jetpack Compose component APIs with modifier parameters, root layout placement, caller-provided variable content, primitive content parameters, optional content, or boolean shape flags.
 metadata:
     github-path: skills/compose-component-design
-    github-ref: refs/tags/2026.10.26
+    github-ref: refs/tags/2026.12.24
     github-repo: https://github.com/chrisbanes/skills
-    github-tree-sha: 8909bcd0ef9d764d1e4c2783045bb62bf635315b
+    github-repo-id: "1236375183"
+    github-tree-sha: e36d84a09b4ff1dc0985aebe08bcc98ac5dcc1b5
 name: compose-component-design
 ---
 # Compose component design
@@ -36,9 +37,11 @@ policy choices that vary by use.
 5. Keep simple conditional structure inline; extract only a coherent reusable
    contract.
 6. Read the relevant focused reference below before editing public signatures.
-7. In a review, decide explicitly whether each requested variable visual region
-   should remain a semantic primitive or become a caller slot; naming a content
-   limitation alone does not make that API decision. Finish with no edit when
+7. In a review, give a separate finding for each requested concern. For
+   variable content, name the region and its current input, choose a semantic
+   value or caller slot, and explain which caller variation supports that
+   choice. For an optional slot, account for what omission does to layout.
+   Finish with no edit when
    the existing API already satisfies the requested concern. Otherwise finish
    when callers can position the component, supply variable content, and
    understand ownership without hidden switches.

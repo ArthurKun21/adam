@@ -16,36 +16,15 @@
 
 package com.malinskiy.adam.request
 
+import com.malinskiy.adam.extension.copyTo
 import com.malinskiy.adam.request.transform.ResponseTransformer
 import com.malinskiy.adam.transport.Socket
 import com.malinskiy.adam.transport.withMaxPacketBuffer
-import kotlinx.coroutines.yield
 
 public abstract class SynchronousRequest<T : Any?>(target: Target = NonSpecifiedTarget) :
-    ComplexRequest<T>(
-        target,
-    ),
-    ResponseTransformer<T> {
+    ComplexRequest<T>(target), ResponseTransformer<T> {
     override suspend fun readElement(socket: Socket): T {
-        withMaxPacketBuffer {
-            loop@ do {
-                if (socket.isClosedForRead) break@loop
-
-                val data = array()
-                val count = socket.readAvailable(data, 0, data.size)
-                when {
-                    count == 0 -> {
-                        yield()
-                        continue@loop
-                    }
-
-                    count > 0 -> {
-                        process(data, 0, count)
-                    }
-                }
-            } while (count >= 0)
-
-            return transform()
-        }
+        withMaxPacketBuffer { socket.copyTo(this@SynchronousRequest, this) }
+        return transform()
     }
 }

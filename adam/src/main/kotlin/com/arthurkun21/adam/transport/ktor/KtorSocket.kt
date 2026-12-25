@@ -77,10 +77,14 @@ public class KtorSocket(private val ktorSocket: RealKtorSocket) : Socket {
     }
 
     override suspend fun close() {
+        cleanup { writeChannel.flushAndClose() }
+        cleanup { readChannel.cancel() }
+        cleanup { ktorSocket.close() }
+    }
+
+    private inline fun cleanup(action: () -> Unit) {
         try {
-            writeChannel.flushAndClose()
-            readChannel.cancel()
-            ktorSocket.close()
+            action()
         } catch (e: Exception) {
             log.debug(e) { "Exception during cleanup. Ignoring" }
         }

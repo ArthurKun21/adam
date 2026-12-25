@@ -58,13 +58,6 @@ val integrationTestTasks = configureIntegrationTestTasks(
 
 val integrationTest = integrationTestTasks.integrationTest
 
-val jacocoIntegrationTestReport = integrationTestTasks.jacocoIntegrationTestReport
-jacocoIntegrationTestReport.configure {
-    reports {
-        xml.required.set(true)
-    }
-}
-
 // See https://github.com/jacoco/jacoco/issues/1357
 tasks.withType<Test> {
     extensions.configure<JacocoTaskExtension> {
@@ -106,8 +99,6 @@ tasks.withType<Jar>().configureEach {
 }
 
 dependencies {
-    implementation(libs.annotations)
-    implementation(kotlin("stdlib-jdk8"))
     implementation(libs.coroutines.core)
     implementation(libs.logcat)
     api(libs.kotlinx.rpc.protobuf)
@@ -122,12 +113,9 @@ dependencies {
     testImplementation(libs.assertk)
     testImplementation(libs.junit4)
     testImplementation(libs.image.comparison)
-    testImplementation(kotlin("reflect"))
-    testImplementation(libs.coroutines.debug)
     testImplementation(project(":server:server-stub-junit4"))
 
     integrationTestImplementation(libs.coroutines.debug)
     integrationTestImplementation(libs.assertk)
     integrationTestImplementation(libs.junit4)
-    integrationTestImplementation(kotlin("reflect"))
 }

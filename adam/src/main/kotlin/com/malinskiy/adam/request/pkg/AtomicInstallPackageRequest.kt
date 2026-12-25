@@ -22,13 +22,13 @@ import com.malinskiy.adam.request.AccumulatingMultiRequest
 import com.malinskiy.adam.request.Feature
 import com.malinskiy.adam.request.ValidationResponse
 import com.malinskiy.adam.request.pkg.multi.AddSessionRequest
-import com.malinskiy.adam.request.pkg.multi.ApkSplitInstallationPackage
 import com.malinskiy.adam.request.pkg.multi.CreateIndividualPackageSessionRequest
 import com.malinskiy.adam.request.pkg.multi.CreateMultiPackageSessionRequest
 import com.malinskiy.adam.request.pkg.multi.InstallCommitRequest
 import com.malinskiy.adam.request.pkg.multi.InstallationPackage
-import com.malinskiy.adam.request.pkg.multi.SingleFileInstallationPackage
 import com.malinskiy.adam.request.pkg.multi.WriteIndividualPackageRequest
+import com.malinskiy.adam.request.pkg.multi.containsApex
+import com.malinskiy.adam.request.pkg.multi.files
 import kotlinx.coroutines.Dispatchers
 import kotlin.coroutines.CoroutineContext
 
@@ -71,32 +71,11 @@ public class AtomicInstallPackageRequest(
                     )
                 output.addToResponse()
 
-                when (pkg) {
-                    is SingleFileInstallationPackage -> {
-                        execute(
-                            WriteIndividualPackageRequest(
-                                pkg.file,
-                                supportedFeatures,
-                                childSessionId,
-                                coroutineContext,
-                            ),
-                            serial,
-                        ).addToResponse()
-                    }
-
-                    is ApkSplitInstallationPackage -> {
-                        for (file in pkg.fileList) {
-                            execute(
-                                WriteIndividualPackageRequest(
-                                    file,
-                                    supportedFeatures,
-                                    childSessionId,
-                                    coroutineContext,
-                                ),
-                                serial,
-                            ).addToResponse()
-                        }
-                    }
+                for (file in pkg.files) {
+                    execute(
+                        WriteIndividualPackageRequest(file, supportedFeatures, childSessionId, coroutineContext),
+                        serial,
+                    ).addToResponse()
                 }
                 childSessionIds.add(childSessionId)
             }
@@ -121,13 +100,7 @@ public class AtomicInstallPackageRequest(
             response
         } else if (!supportedFeatures.contains(Feature.CMD) && !supportedFeatures.contains(Feature.ABB_EXEC)) {
             ValidationResponse(false, ValidationResponse.missingEitherFeature(Feature.ABB_EXEC, Feature.CMD))
-        } else if (pkgList.map {
-                when (it) {
-                    is SingleFileInstallationPackage -> listOf(it.file)
-                    is ApkSplitInstallationPackage -> it.fileList
-                }
-            }.flatten().any { file -> file.extension == "apex" } && !supportedFeatures.contains(Feature.APEX)
-        ) {
+        } else if (Feature.APEX !in supportedFeatures && pkgList.any { it.containsApex() }) {
             ValidationResponse(false, ValidationResponse.missingFeature(Feature.APEX))
         } else {
             ValidationResponse.Success

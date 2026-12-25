@@ -16,30 +16,30 @@
 
 package com.malinskiy.adam.request.shell.v1
 
-import com.google.common.io.ByteStreams
 import com.malinskiy.adam.Const
 import com.malinskiy.adam.exception.RequestRejectedException
 import com.malinskiy.adam.request.transform.ResponseTransformer
+import java.io.ByteArrayOutputStream
 
 public class ShellResultResponseTransformer : ResponseTransformer<ShellCommandResult> {
     override suspend fun process(bytes: ByteArray, offset: Int, limit: Int) {
-        builder.write(bytes, 0, limit)
+        builder.write(bytes, offset, limit)
     }
 
-    private val builder = ByteStreams.newDataOutput()
+    private val builder = ByteArrayOutputStream()
 
     override fun transform(): ShellCommandResult {
-        val output = String(builder.toByteArray(), Const.DEFAULT_TRANSPORT_ENCODING)
-        val indexOfDelimiter = output.lastIndexOf(SyncShellCommandRequest.EXIT_CODE_DELIMITER)
+        val bytes = builder.toByteArray()
+        val indexOfDelimiter = bytes.lastIndexOf(SyncShellCommandRequest.EXIT_CODE_DELIMITER.code.toByte())
         if (indexOfDelimiter == -1) {
+            val output = String(bytes, Const.DEFAULT_TRANSPORT_ENCODING)
             throw RequestRejectedException("No exit code delimiter found in $output")
         }
-        val stdout = output.substring(0 until indexOfDelimiter)
-        val exitCodeString = output.substring(indexOfDelimiter + 1).trim()
+        val exitCodeString = bytes.decodeToString(indexOfDelimiter + 1).trim()
         val exitCode =
             exitCodeString.toIntOrNull() ?: throw RequestRejectedException("Unexpected exit code value $exitCodeString")
         return ShellCommandResult(
-            stdout = stdout.toByteArray(Const.DEFAULT_TRANSPORT_ENCODING),
+            stdout = bytes.copyOf(indexOfDelimiter),
             exitCode = exitCode,
         )
     }

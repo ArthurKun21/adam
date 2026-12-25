@@ -18,7 +18,7 @@ val response: ShellCommandResult = adb.execute(
 )
 ```
 
-The response contains separate stdout and stderr as well as an exit code.
+The response contains separate stdout and stderr byte arrays. Both shell v2 requests report the exit code as an integer from 0 to 255.
 
 ```kotlin
 data class ShellCommandResult(

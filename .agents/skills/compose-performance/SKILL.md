@@ -2,9 +2,10 @@
 description: Use when investigating Jetpack Compose recomposition cost, compiler stability reports, skippability, unstable parameters, frame-rate State reads, cross-phase snapshot back-writing, or @ReadOnlyComposable contracts.
 metadata:
     github-path: skills/compose-performance
-    github-ref: refs/tags/2026.10.26
+    github-ref: refs/tags/2026.12.24
     github-repo: https://github.com/chrisbanes/skills
-    github-tree-sha: 0f2f52478d0a055c7838c9c9190292b8a1804425
+    github-repo-id: "1236375183"
+    github-tree-sha: 6de04e1b85cd2f10b0f6e504b248394b9e20ef9d
 name: compose-performance
 ---
 # Compose performance
@@ -32,16 +33,10 @@ axis begins.
    non-snapshot properties with immutable data or snapshot-observable state,
    verify that contract, and only then decide whether an annotation remains
    needed. For a phase problem, name the layout or draw consumer where the
-   changing read or calculation should move. A cross-phase write proves
-   invalidation or an extra pass; do not claim oscillation or an infinite loop
-   unless evidence shows values repeatedly changing. Do not stop at diagnosis.
-   When only source code is available, separate the proven feedback path from
-   its unmeasured runtime cost. Give a conditional repair direction based on
-   the intended measurement boundary; do not prescribe a callback swap,
-   equality guard, or content-layout rewrite as a performance fix without
-   evidence that it changes the observed problem. For an `Int` held in
-   `mutableStateOf` with the default structural equality policy, an unchanged
-   value already avoids invalidation.
+   changing read or calculation should move. Claim only what the evidence
+   shows: a cross-phase write proves invalidation or an extra pass, not a loop,
+   and from source alone its runtime cost stays unmeasured, so make the repair
+   direction conditional on measurement.
 6. Change one axis at a time and re-measure the same transition.
 7. Finish when the evidence improves at the observed boundary without hiding
    state changes, caching stale values, or moving work to a less correct owner.

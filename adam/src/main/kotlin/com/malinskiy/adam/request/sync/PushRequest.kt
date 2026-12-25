@@ -17,7 +17,6 @@
 package com.malinskiy.adam.request.sync
 
 import com.malinskiy.adam.AndroidDebugBridgeClient
-import com.malinskiy.adam.Const
 import com.malinskiy.adam.annotation.Features
 import com.malinskiy.adam.exception.PushFailedException
 import com.malinskiy.adam.extension.bashEscape
@@ -26,23 +25,14 @@ import com.malinskiy.adam.request.MultiRequest
 import com.malinskiy.adam.request.shell.v1.ShellCommandRequest
 import com.malinskiy.adam.request.sync.compat.CompatPushFileRequest
 import com.malinskiy.adam.request.sync.compat.CompatStatFileRequest
-import com.malinskiy.adam.request.sync.model.SyncFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.consumeEach
 import java.io.File
+import java.nio.file.Files
 import kotlin.coroutines.CoroutineContext
 
-/**
- *
- * Notes:
- * - Doesn't handle file links
- * - Destination doesn't have to exist
- * - If source is a directory and the destination is an existing directory -> a subdirectory will be created
- *
- * All features are optional
- *
- * @param source can be a file or a directory
- */
+/** Pushes a file or directory. An existing destination directory receives a child named after the source. */
 @Features(Feature.SENDRECV_V2, Feature.STAT_V2, Feature.LS_V2)
 public class PushRequest(
     private val source: File,
@@ -51,176 +41,76 @@ public class PushRequest(
     private val mode: String = "0777",
     override val coroutineContext: CoroutineContext = Dispatchers.IO,
 ) : MultiRequest<Boolean>(), CoroutineScope {
-
-    /**
-     * @return true if successful, false if not. false can be a partial success: some files might be pulled
-     */
-    override suspend fun execute(androidDebugBridgeClient: AndroidDebugBridgeClient, serial: String?): Boolean =
-        with(androidDebugBridgeClient) {
-            val remoteFileEntry = execute(CompatStatFileRequest(destination, supportedFeatures), serial)
-
-            when {
-                source.isFile -> {
-                    when {
-                        remoteFileEntry.isDirectory() -> {
-                            // Put into folder
-                            doPushFile(
-                                source,
-                                destination.removeSuffix(Const.ANDROID_FILE_SEPARATOR) + Const.ANDROID_FILE_SEPARATOR +
-                                    source.name,
-                                mode,
-                                serial,
-                            )
-                        }
-
-                        remoteFileEntry.isRegularFile() || !remoteFileEntry.exists() -> {
-                            doPushFile(source, destination, mode, serial)
-                        }
-
-                        else -> {
-                            throw PushFailedException(
-                                "Target $destination exists and is not a directory or a file: mode=${
-                                    remoteFileEntry.mode.toString(
-                                        8,
-                                    )
-                                }",
-                            )
-                        }
-                    }
-                }
-
-                source.isDirectory -> {
-                    when {
-                        remoteFileEntry.isDirectory() -> {
-                            // Put into subfolder
-                            pushFolder(
-                                destination.removeSuffix(Const.ANDROID_FILE_SEPARATOR) + Const.ANDROID_FILE_SEPARATOR +
-                                    source.name,
-                                serial,
-                            )
-                        }
-
-                        remoteFileEntry.isRegularFile() -> {
-                            throw PushFailedException("Can't push folder $source: target $destination is a file")
-                        }
-
-                        !remoteFileEntry.exists() -> {
-                            pushFolder(destination.removeSuffix(Const.ANDROID_FILE_SEPARATOR), serial)
-                        }
-
-                        else -> {
-                            throw PushFailedException(
-                                "Target $destination exists and is not a directory or a file: mode=${
-                                    remoteFileEntry.mode.toString(
-                                        8,
-                                    )
-                                }",
-                            )
-                        }
-                    }
-                }
-
-                !source.exists() -> {
-                    throw PushFailedException("Source $source doesn't exist")
-                }
-
-                else -> {
-                    throw PushFailedException("Source $source is not a directory or a file")
-                }
-            }
+    override suspend fun execute(androidDebugBridgeClient: AndroidDebugBridgeClient, serial: String?): Boolean {
+        if (!source.exists()) throw PushFailedException("Source $source doesn't exist")
+        if (!source.isFile && !source.isDirectory) {
+            throw PushFailedException("Source $source is not a directory or a file")
         }
+        val entry = androidDebugBridgeClient.execute(CompatStatFileRequest(destination, supportedFeatures), serial)
+        val target = when {
+            entry.isDirectory() -> "${destination.trimEnd('/')}/${source.name}"
 
-    /**
-     * @param destination might not exist. doesn't have file separator at end
-     */
-    private suspend fun AndroidDebugBridgeClient.pushFolder(destination: String, serial: String?): Boolean {
-        val (filesToPush, dirsToCreate) = BFFSearch<File, String>().execute(
-            source,
-            destination,
-        ) { currentDir, newDirs, newFiles, newTargetDirs, destinationRoot ->
-            val ls = currentDir.listFiles()?.filterNot { Const.SYNC_IGNORED_FILES.contains(it.name) }
-            if (ls.isNullOrEmpty()) return@execute
-            for (file in ls) {
-                val localRelativePath = file.toRelativeString(source)
-                val remoteRelativePath = localRelativePath.replace(File.separator, Const.ANDROID_FILE_SEPARATOR)
+            entry.isRegularFile() && source.isDirectory ->
+                throw PushFailedException("Can't push folder $source: target $destination is a file")
+
+            entry.isRegularFile() || !entry.exists() -> destination
+
+            else -> throw PushFailedException("Unsupported target $destination: mode=${entry.mode.toString(8)}")
+        }
+        return if (source.isFile) {
+            androidDebugBridgeClient.pushFile(source, target, serial)
+        } else {
+            androidDebugBridgeClient.pushFolder(target.trimEnd('/'), serial)
+        }
+    }
+
+    private suspend fun AndroidDebugBridgeClient.pushFolder(target: String, serial: String?): Boolean {
+        val dirs = mutableListOf(target)
+        val files = mutableListOf<Pair<File, String>>()
+        val pending = ArrayDeque<Pair<File, String>>()
+        pending.add(source to target)
+        while (pending.isNotEmpty()) {
+            val (local, remote) = pending.removeFirst()
+            val children = local.listFiles() ?: throw PushFailedException("Cannot list directory $local")
+            for (file in children) {
+                if (Files.isSymbolicLink(file.toPath())) continue
+                val path = "$remote/${file.name}"
                 when {
                     file.isDirectory -> {
-                        newTargetDirs.add(destinationRoot + Const.ANDROID_FILE_SEPARATOR + remoteRelativePath)
-                        newDirs.add(file)
+                        dirs.add(path)
+                        pending.add(file to path)
                     }
 
-                    file.isFile -> {
-                        newFiles.add(
-                            SyncFile(
-                                local = file,
-                                remote = destinationRoot + Const.ANDROID_FILE_SEPARATOR + remoteRelativePath,
-                                mtime = file.lastModified() / 1000,
-                                mode = mode.toUInt(8) and "0777".toUInt(8),
-                                size = file.length().toULong(),
-                            ),
-                        )
-                    }
+                    file.isFile -> files.add(file to path)
                 }
             }
         }
-
-        createRemoteDirectories(destination, serial, dirsToCreate)
-
-        filesToPush.forEach { file ->
-            val fileSuccess = doPushFile(file.local, file.remote, mode, serial)
-            if (!fileSuccess) return false
-        }
-
-        return true
+        if (!createRemoteDirectories(dirs, serial)) return false
+        return files.all { (file, path) -> pushFile(file, path, serial) }
     }
 
-    /**
-     * If we don't do this, we might get `secure_mkdirs failed`
-     * TODO: optimize with the -p flag
-     */
-    private suspend fun AndroidDebugBridgeClient.createRemoteDirectories(
-        destination: String,
-        serial: String?,
-        dirsToCreate: List<String>,
-    ) {
-        execute(ShellCommandRequest("mkdir -p ${listOf(destination).bashEscape()}"), serial)
-
-        val cmdBuilder = StringBuilder()
-        cmdBuilder.append("mkdir")
-        val limit = 1024 * 4
-        for (dir in dirsToCreate) {
-            val escapedDirArg = " ${listOf(dir).bashEscape()}"
-            // This check might fail for multi-byte encodings
-            if (cmdBuilder.length + escapedDirArg.length > limit) {
-                execute(ShellCommandRequest(cmdBuilder.toString()), serial)
-                cmdBuilder.clear()
-                cmdBuilder.append("mkdir")
-                cmdBuilder.append(escapedDirArg)
-            } else {
-                cmdBuilder.append(escapedDirArg)
+    private suspend fun AndroidDebugBridgeClient.createRemoteDirectories(dirs: List<String>, serial: String?): Boolean {
+        val prefix = "mkdir -p"
+        val command = StringBuilder(prefix)
+        var size = prefix.length
+        for (dir in dirs) {
+            val arg = " ${dir.bashEscape()}"
+            val bytes = arg.toByteArray().size
+            if (size > prefix.length && size + bytes > 4096) {
+                if (execute(ShellCommandRequest(command.toString()), serial).exitCode != 0) return false
+                command.setLength(prefix.length)
+                size = prefix.length
             }
+            command.append(arg)
+            size += bytes
         }
-
-        if (cmdBuilder.isNotEmpty()) {
-            execute(ShellCommandRequest(cmdBuilder.toString()), serial)
-        }
-        cmdBuilder.clear()
+        return execute(ShellCommandRequest(command.toString()), serial).exitCode == 0
     }
 
-    private suspend fun AndroidDebugBridgeClient.doPushFile(
-        source: File,
-        destination: String,
-        mode: String,
-        serial: String?,
-    ): Boolean {
-        val channel = execute(
-            CompatPushFileRequest(source, destination, supportedFeatures, this@PushRequest, mode, coroutineContext),
-            serial,
-        )
+    private suspend fun AndroidDebugBridgeClient.pushFile(file: File, path: String, serial: String?): Boolean {
+        val request = CompatPushFileRequest(file, path, supportedFeatures, this@PushRequest, mode, coroutineContext)
         var progress = 0.0
-        for (update in channel) {
-            progress = update
-        }
+        execute(request, serial).consumeEach { progress = it }
         return progress == 1.0
     }
 }

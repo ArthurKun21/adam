@@ -17,11 +17,12 @@
 package com.malinskiy.adam.request.pkg.multi
 
 import com.malinskiy.adam.exception.RequestRejectedException
+import com.malinskiy.adam.extension.bashEscape
 import com.malinskiy.adam.extension.readStatus
 import com.malinskiy.adam.extension.writeFile
 import com.malinskiy.adam.request.ComplexRequest
 import com.malinskiy.adam.request.Feature
-import com.malinskiy.adam.request.abb.AbbExecRequest
+import com.malinskiy.adam.request.pkg.packageCommand
 import com.malinskiy.adam.transport.Socket
 import kotlinx.coroutines.Dispatchers
 import java.io.File
@@ -34,32 +35,14 @@ public class WriteIndividualPackageRequest(
     private val coroutineContext: CoroutineContext = Dispatchers.IO,
 ) : ComplexRequest<String>() {
     override fun serialize(): ByteArray {
-        val hasAbbExec = supportedFeatures.contains(Feature.ABB_EXEC)
-        val args = mutableListOf<String>().apply {
-            add(
-                when {
-                    supportedFeatures.contains(Feature.ABB_EXEC) -> "package"
-
-                    supportedFeatures.contains(Feature.CMD) -> "exec:cmd package"
-
-                    // User is responsible for checking if pm supports install-write in this case
-                    else -> "exec:pm"
-                },
-            )
-
-            add("install-write")
-            add("-S")
-            add(file.length().toString())
-            add(session)
-            add("${file.name}")
-            add("-")
-        }.toList()
-
-        return if (hasAbbExec) {
-            AbbExecRequest(args, supportedFeatures).serialize()
+        val name = file.name
+        val argument = if (Feature.ABB_EXEC in supportedFeatures || name.all { it.isLetterOrDigit() || it in "._-" }) {
+            name
         } else {
-            createBaseRequest(args.joinToString(" "))
+            name.bashEscape()
         }
+        val args = listOf("install-write", "-S", file.length().toString(), session, argument, "-")
+        return createBaseRequest(packageCommand(supportedFeatures, args, allowPm = true))
     }
 
     override suspend fun readElement(socket: Socket): String {

@@ -24,23 +24,14 @@ import kotlinx.datetime.format.char
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
-private val sinceFormatter = LocalDateTime.Format {
-    monthNumber()
-    char('-')
-    day()
-    char(' ')
-    hour()
-    char(':')
-    minute()
-    char(':')
-    second()
-    char('.')
-    secondFraction(3)
-}
+private val sinceFormatter = dateFormat(includeYear = false)
+private val sinceYearFormatter = dateFormat(includeYear = true)
 
-private val sinceYearFormatter = LocalDateTime.Format {
-    year()
-    char('-')
+private fun dateFormat(includeYear: Boolean) = LocalDateTime.Format {
+    if (includeYear) {
+        year()
+        char('-')
+    }
     monthNumber()
     char('-')
     day()

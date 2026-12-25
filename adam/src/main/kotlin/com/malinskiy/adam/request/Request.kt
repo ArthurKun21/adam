@@ -18,6 +18,7 @@ package com.malinskiy.adam.request
 
 import com.malinskiy.adam.Const
 import com.malinskiy.adam.exception.RequestRejectedException
+import com.malinskiy.adam.exception.RequestValidationException
 import com.malinskiy.adam.extension.readTransportResponse
 import com.malinskiy.adam.extension.write
 import com.malinskiy.adam.log.AdamLogging
@@ -58,15 +59,12 @@ public abstract class Request(
      */
     @Throws(UnsupportedEncodingException::class)
     protected fun createBaseRequest(request: String): ByteArray {
-        val fullRequest = target.serialize() + request
-        val result = String.format("%04X%s", fullRequest.length, fullRequest)
-            .toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-
-        // Need to set proper length in case there are multi-byte characters
-        val actualLength = result.size - 4
-        String.format("%04X", actualLength).toByteArray(Const.DEFAULT_TRANSPORT_ENCODING).copyInto(result, 0, 0, 4)
-
-        return result
+        val payload = (target.serialize() + request).toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
+        if (payload.size > 0xffff) {
+            throw RequestValidationException("ADB request exceeds the 65535-byte length field")
+        }
+        val length = payload.size.toString(16).uppercase().padStart(4, '0')
+        return length.encodeToByteArray() + payload
     }
 
     public open fun validate(): ValidationResponse = ValidationResponse.Success

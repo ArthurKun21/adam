@@ -43,7 +43,7 @@ class ListFileRequestTest {
 
             expectListV2 { "/sdcard/" }
             respondListV2(
-                name = "some-file",
+                name = "fichier-é📄",
                 mode = 123,
                 size = 420,
                 error = 0,
@@ -66,7 +66,7 @@ class ListFileRequestTest {
 
         assertThat(list).containsExactly(
             FileEntryV2(
-                name = "some-file",
+                name = "fichier-é📄",
                 mode = 123.toUInt(),
                 size = 420.toULong(),
                 error = 0.toUInt(),
@@ -80,18 +80,12 @@ class ListFileRequestTest {
                 ctime = Instant.fromEpochSeconds(1589042333),
             ),
         )
+    }
 
-        assertThat(list.first().name).isEqualTo("some-file")
-        assertThat(list.first().mode).isEqualTo(123.toUInt())
-        assertThat(list.first().size).isEqualTo(420.toULong())
-        assertThat(list.first().error).isEqualTo(0.toUInt())
-        assertThat(list.first().dev).isEqualTo(114.toULong())
-        assertThat(list.first().ino).isEqualTo(111221.toULong())
-        assertThat(list.first().nlink).isEqualTo(2.toUInt())
-        assertThat(list.first().uid).isEqualTo(0.toUInt())
-        assertThat(list.first().gid).isEqualTo(1000.toUInt())
-        assertThat(list.first().atime).isEqualTo(Instant.fromEpochSeconds(1589042331))
-        assertThat(list.first().mtime).isEqualTo(Instant.fromEpochSeconds(1589042332))
-        assertThat(list.first().ctime).isEqualTo(Instant.fromEpochSeconds(1589042333))
+    @Test
+    fun testRemotePathLimitCountsUtf8Bytes() {
+        val features = listOf(Feature.LS_V2)
+        assertThat(ListFileRequest("é".repeat(512), features).validate().success).isEqualTo(true)
+        assertThat(ListFileRequest("é".repeat(513), features).validate().success).isEqualTo(false)
     }
 }

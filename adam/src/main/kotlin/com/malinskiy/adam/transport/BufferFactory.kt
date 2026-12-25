@@ -50,30 +50,22 @@ public class ByteBufferPool(private val poolSize: Int, private val bufferSize: I
 }
 
 public class ByteBufferObjectFactory(private val bufferSize: Int) : PooledObjectFactory<ByteBuffer> {
-    override fun activateObject(p: PooledObject<ByteBuffer>?) {
+    private fun reset(p: PooledObject<ByteBuffer>?) {
         p?.`object`?.apply {
             compatClear()
             order(ByteOrder.BIG_ENDIAN)
         }
     }
 
-    override fun destroyObject(p: PooledObject<ByteBuffer>?) {
-        p?.`object`?.apply {
-            compatClear()
-            order(ByteOrder.BIG_ENDIAN)
-        }
-    }
+    override fun activateObject(p: PooledObject<ByteBuffer>?): Unit = reset(p)
+
+    override fun destroyObject(p: PooledObject<ByteBuffer>?): Unit = reset(p)
 
     override fun makeObject(): PooledObject<ByteBuffer> {
         return DefaultPooledObject(ByteBuffer.allocate(bufferSize))
     }
 
-    override fun passivateObject(p: PooledObject<ByteBuffer>?) {
-        p?.`object`?.apply {
-            compatClear()
-            order(ByteOrder.BIG_ENDIAN)
-        }
-    }
+    override fun passivateObject(p: PooledObject<ByteBuffer>?): Unit = reset(p)
 
     override fun validateObject(p: PooledObject<ByteBuffer>?): Boolean {
         return p?.`object`?.let { instance ->
@@ -82,29 +74,18 @@ public class ByteBufferObjectFactory(private val bufferSize: Int) : PooledObject
     }
 }
 
-public inline fun <R> withDefaultBuffer(block: ByteBuffer.() -> R): R {
-    val instance = AdamDefaultPool.borrow()
+@PublishedApi
+internal inline fun <R> ByteBufferPool.withBuffer(block: ByteBuffer.() -> R): R {
+    val instance = borrow()
     return try {
         block(instance)
     } finally {
-        AdamDefaultPool.recycle(instance)
+        recycle(instance)
     }
 }
 
-public inline fun <R> withMaxPacketBuffer(block: ByteBuffer.() -> R): R {
-    val instance = AdamMaxPacketPool.borrow()
-    return try {
-        block(instance)
-    } finally {
-        AdamMaxPacketPool.recycle(instance)
-    }
-}
+public inline fun <R> withDefaultBuffer(block: ByteBuffer.() -> R): R = AdamDefaultPool.withBuffer(block)
 
-public inline fun <R> withMaxFilePacketBuffer(block: ByteBuffer.() -> R): R {
-    val instance = AdamMaxFilePacketPool.borrow()
-    return try {
-        block(instance)
-    } finally {
-        AdamMaxFilePacketPool.recycle(instance)
-    }
-}
+public inline fun <R> withMaxPacketBuffer(block: ByteBuffer.() -> R): R = AdamMaxPacketPool.withBuffer(block)
+
+public inline fun <R> withMaxFilePacketBuffer(block: ByteBuffer.() -> R): R = AdamMaxFilePacketPool.withBuffer(block)

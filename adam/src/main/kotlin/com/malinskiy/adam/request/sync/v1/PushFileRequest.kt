@@ -17,11 +17,9 @@
 package com.malinskiy.adam.request.sync.v1
 
 import com.malinskiy.adam.Const
-import com.malinskiy.adam.extension.compatFlip
-import com.malinskiy.adam.extension.toByteArray
+import com.malinskiy.adam.extension.writeSyncRequest
 import com.malinskiy.adam.request.sync.base.BasePushFileRequest
 import com.malinskiy.adam.transport.Socket
-import com.malinskiy.adam.transport.withDefaultBuffer
 import kotlinx.coroutines.Dispatchers
 import java.io.File
 import kotlin.coroutines.CoroutineContext
@@ -36,20 +34,6 @@ public class PushFileRequest(
     override suspend fun handshake(socket: Socket) {
         super.handshake(socket)
 
-        val type = Const.Message.SEND_V1
-
-        val mode = (',' + (mode.toInt(8) and "0777".toInt(8)).toString()).toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-        val path = remotePath.toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-        val packetLength = (path.size + mode.size)
-        val size = packetLength.toByteArray().reversedArray()
-
-        withDefaultBuffer {
-            put(type)
-            put(size)
-            put(path)
-            put(mode)
-            compatFlip()
-            socket.writeFully(this)
-        }
+        socket.writeSyncRequest(Const.Message.SEND_V1, "$remotePath,$modeValue")
     }
 }

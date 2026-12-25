@@ -25,6 +25,14 @@ import org.junit.Rule
 import org.junit.Test
 
 class ListDevicesRequestTest {
+    @Test
+    fun testMalformedRowsDoNotHideOtherDevices() {
+        assertThat(parseDevices("  \ninvalid\n\tdevice\nserial\tdevice\nother\tnew-state")).containsExactly(
+            Device("serial", DeviceState.DEVICE),
+            Device("other", DeviceState.UNKNOWN),
+        )
+    }
+
     @get:Rule
     val server = AdbServerRule()
     val client: AndroidDebugBridgeClient

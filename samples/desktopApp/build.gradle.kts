@@ -13,6 +13,8 @@ dependencies {
     implementation(libs.kotlinx.datetime)
 
     implementation(libs.logcat)
+
+    testImplementation(libs.junit4)
 }
 
 compose.desktop {

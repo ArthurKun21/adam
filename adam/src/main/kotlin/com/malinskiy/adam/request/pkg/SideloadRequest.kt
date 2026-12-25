@@ -17,12 +17,20 @@
 package com.malinskiy.adam.request.pkg
 
 import com.malinskiy.adam.Const
-import com.malinskiy.adam.io.AsyncFileReader
+import com.malinskiy.adam.exception.RequestRejectedException
 import com.malinskiy.adam.request.ComplexRequest
 import com.malinskiy.adam.request.ValidationResponse
-import com.malinskiy.adam.transport.AdamMaxFilePacketPool
 import com.malinskiy.adam.transport.Socket
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.RandomAccessFile
+
+internal fun validateSideload(pkg: File): ValidationResponse = when {
+    !pkg.exists() -> ValidationResponse(false, ValidationResponse.packageShouldExist(pkg))
+    !pkg.isFile -> ValidationResponse(false, ValidationResponse.packageShouldBeRegularFile(pkg))
+    else -> ValidationResponse.Success
+}
 
 public class SideloadRequest(
     private val pkg: File,
@@ -30,67 +38,29 @@ public class SideloadRequest(
     private val blockSize: Int = Const.MAX_FILE_PACKET_LENGTH
     public val buffer: ByteArray = ByteArray(blockSize)
 
-    override suspend fun readElement(socket: Socket): Boolean {
-        var reader: AsyncFileReader? = null
-        try {
-            reader = AsyncFileReader(pkg)
-            reader.start()
-            var currentOffset = 0L
-
+    override suspend fun readElement(socket: Socket): Boolean = withContext(Dispatchers.IO) {
+        RandomAccessFile(pkg, "r").use { file ->
+            val size = file.length()
+            val command = ByteArray(8)
             while (true) {
-                socket.readFully(buffer, 0, 8)
-                val bytes = buffer.copyOfRange(0, 8)
-                when {
-                    bytes.contentEquals(Const.Message.DONEDONE) -> return true
-
-                    bytes.contentEquals(Const.Message.FAILFAIL) -> return false
-
-                    else -> {
-                        val blockId = String(bytes, 0, 8, Const.DEFAULT_TRANSPORT_ENCODING).toLong()
-                        val offset = blockId * blockSize
-                        if (offset != currentOffset) {
-                            // We can't seek on the channels. Recreating the channel again
-                            reader?.close()
-                            reader = AsyncFileReader(pkg, start = offset)
-                            reader.start()
-                            currentOffset = offset
-                        }
-
-                        val expectedLength = if (pkg.length() - currentOffset < blockSize) {
-                            pkg.length() - currentOffset
-                        } else {
-                            blockSize.toLong()
-                        }
-                        reader?.read {
-                            try {
-                                if (it == null) return@read
-                                assert(it.remaining().toLong() == expectedLength)
-                                socket.writeFully(it)
-                                currentOffset += expectedLength
-                            } finally {
-                                it?.let { buffer -> AdamMaxFilePacketPool.recycle(buffer) }
-                            }
-                        }
-                    }
+                socket.readFully(command, 0, command.size)
+                if (command.contentEquals(Const.Message.DONEDONE)) break
+                if (command.contentEquals(Const.Message.FAILFAIL)) return@withContext false
+                val block = command.decodeToString()
+                val offset = block.toLongOrNull()?.times(blockSize)
+                if (offset == null || offset !in 0 until size) {
+                    throw RequestRejectedException("Invalid sideload block $block for $size bytes")
                 }
+                val length = minOf(size - offset, blockSize.toLong()).toInt()
+                file.seek(offset)
+                file.readFully(buffer, 0, length)
+                socket.writeFully(buffer, 0, length)
             }
-        } finally {
-            reader?.close()
         }
+        true
     }
 
-    override fun validate(): ValidationResponse {
-        val message =
-            if (!pkg.exists()) {
-                ValidationResponse.packageShouldExist(pkg)
-            } else if (!pkg.isFile) {
-                ValidationResponse.packageShouldBeRegularFile(pkg)
-            } else {
-                null
-            }
-
-        return ValidationResponse(message == null, message)
-    }
+    override fun validate(): ValidationResponse = validateSideload(pkg)
 
     override fun serialize(): ByteArray = createBaseRequest("sideload-host:${pkg.length()}:$blockSize")
 }

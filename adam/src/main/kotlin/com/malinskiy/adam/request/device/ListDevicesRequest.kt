@@ -24,19 +24,15 @@ import com.malinskiy.adam.transport.Socket
 public class ListDevicesRequest : ComplexRequest<List<Device>>(target = HostTarget) {
     override fun serialize(): ByteArray = createBaseRequest("devices")
 
-    override suspend fun readElement(socket: Socket): List<Device> {
-        return socket.readProtocolString().lines()
-            .filter { it.isNotEmpty() }
-            .map {
-                val line = it.trim()
-                val split = line.split("\t")
-                Device(
-                    serial = split[0],
-                    state = DeviceState.from(split[1]),
-                )
-            }
-    }
+    override suspend fun readElement(socket: Socket): List<Device> = parseDevices(socket.readProtocolString())
 }
+
+internal fun parseDevices(response: String): List<Device> = response.lineSequence().mapNotNull { line ->
+    val fields = line.split('\t', limit = 3)
+    val serial = fields.first().trim()
+    if (serial.isEmpty() || fields.size < 2) return@mapNotNull null
+    Device(serial, DeviceState.from(fields[1].trim()))
+}.toList()
 
 public data class Device(public val serial: String, public val state: DeviceState)
 

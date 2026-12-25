@@ -20,31 +20,21 @@ import com.malinskiy.adam.AndroidDebugBridgeClient
 import com.malinskiy.adam.Const
 import com.malinskiy.adam.annotation.Features
 import com.malinskiy.adam.exception.PullFailedException
-import com.malinskiy.adam.exception.PushFailedException
 import com.malinskiy.adam.request.Feature
 import com.malinskiy.adam.request.MultiRequest
 import com.malinskiy.adam.request.sync.compat.CompatListFileRequest
 import com.malinskiy.adam.request.sync.compat.CompatPullFileRequest
 import com.malinskiy.adam.request.sync.compat.CompatStatFileRequest
-import com.malinskiy.adam.request.sync.model.SyncFile
+import com.malinskiy.adam.request.sync.model.FileEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.consumeEach
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import kotlin.coroutines.CoroutineContext
 
-/**
- *
- * Notes:
- * - Doesn't handle file links
- * - Destination doesn't have to exist
- * - If source is a directory and the destination is an existing directory -> a subdirectory will be created
- *
- * All features are optional
- *
- * @param source can be a file or a directory
- */
+/** Pulls a file or directory. An existing destination directory receives a child named after the source. */
 @Features(Feature.SENDRECV_V2, Feature.STAT_V2, Feature.LS_V2)
 public class PullRequest(
     private val source: String,
@@ -52,156 +42,74 @@ public class PullRequest(
     private val supportedFeatures: List<Feature>,
     override val coroutineContext: CoroutineContext = Dispatchers.IO,
 ) : MultiRequest<Boolean>(), CoroutineScope {
-
-    /**
-     * @return true if successful, false if not. false can be a partial success: some files might be pulled
-     */
-    override suspend fun execute(androidDebugBridgeClient: AndroidDebugBridgeClient, serial: String?): Boolean =
-        with(androidDebugBridgeClient) {
-            val remoteFileEntry = execute(CompatStatFileRequest(source, supportedFeatures), serial)
-
-            when {
-                destination.isFile -> {
-                    when {
-                        remoteFileEntry.isDirectory() -> {
-                            throw PullFailedException("Can't pull folder $source: target $destination is a file")
-                        }
-
-                        remoteFileEntry.isRegularFile() ||
-                            remoteFileEntry.isBlockDevice() ||
-                            remoteFileEntry.isCharDevice() -> {
-                            doPullFile(source, destination, remoteFileEntry.size().toLong(), serial)
-                        }
-
-                        remoteFileEntry.exists() -> {
-                            throw PushFailedException(
-                                "Source $source exists and is not a directory or a file: mode=${
-                                    remoteFileEntry.mode.toString(
-                                        8,
-                                    )
-                                }",
-                            )
-                        }
-
-                        !remoteFileEntry.exists() -> {
-                            throw PushFailedException("Source $source doesn't exist")
-                        }
-
-                        // We exhausted all conditions above. This is just to make the compiler happy
-                        else -> false
-                    }
-                }
-
-                destination.isDirectory -> {
-                    when {
-                        remoteFileEntry.isDirectory() -> {
-                            val basename = source.removeSuffix(Const.ANDROID_FILE_SEPARATOR)
-                                .split(Const.ANDROID_FILE_SEPARATOR)
-                                .last()
-                            pullFolder(File(destination, basename), serial)
-                        }
-
-                        remoteFileEntry.isRegularFile() ||
-                            remoteFileEntry.isBlockDevice() ||
-                            remoteFileEntry.isCharDevice() -> {
-                            val name = source.substringAfterLast(Const.ANDROID_FILE_SEPARATOR)
-                            doPullFile(source, File(destination, name), remoteFileEntry.size().toLong(), serial)
-                        }
-
-                        remoteFileEntry.exists() -> {
-                            throw PushFailedException(
-                                "Source $source exists and is not a directory or a file: mode=${
-                                    remoteFileEntry.mode.toString(
-                                        8,
-                                    )
-                                }",
-                            )
-                        }
-
-                        !remoteFileEntry.exists() -> {
-                            throw PushFailedException("Source $source doesn't exist")
-                        }
-
-                        // We exhausted all conditions above. This is just to make the compiler happy
-                        else -> false
-                    }
-                }
-
-                !destination.exists() -> {
-                    pullFolder(destination, serial)
-                }
-
-                else -> {
-                    throw PushFailedException("Destination $destination is not a directory or a file")
-                }
-            }
+    override suspend fun execute(androidDebugBridgeClient: AndroidDebugBridgeClient, serial: String?): Boolean {
+        val entry = androidDebugBridgeClient.execute(CompatStatFileRequest(source, supportedFeatures), serial)
+        if (!entry.exists()) throw PullFailedException("Source $source doesn't exist")
+        if (destination.exists() && !destination.isDirectory && !destination.isFile) {
+            throw PullFailedException("Destination $destination is not a directory or a file")
         }
-
-    private suspend fun AndroidDebugBridgeClient.pullFolder(
-        destination: File,
-        serial: String?,
-    ): Boolean {
-        val (filesToPull, _) = BFFSearch<String, File>().execute(
-            source,
-            destination,
-        ) { currentDir, newDirs, newFiles, _, destinationRoot ->
-            val ls = execute(CompatListFileRequest(currentDir, supportedFeatures), serial)
-            for (file in ls.filterNot { Const.SYNC_IGNORED_FILES.contains(it.name) }) {
-                when {
-                    file.isDirectory() -> newDirs.add(currentDir + Const.ANDROID_FILE_SEPARATOR + file.name)
-
-                    file.isRegularFile() && file.size() == 0L.toULong() -> {
-                        val remotePath = currentDir + Const.ANDROID_FILE_SEPARATOR + file.name
-                        val remoteRelativePath = remotePath.substringAfter(source)
-                        val localRelativePath = remoteRelativePath.replace(Const.ANDROID_FILE_SEPARATOR, File.separator)
-                        val local = File(destinationRoot.absolutePath, localRelativePath)
-                        local.parentFile.mkdirs()
-                        local.createNewFile()
-                    }
-
-                    file.isRegularFile() || file.isCharDevice() || file.isBlockDevice() -> {
-                        val remotePath = currentDir + Const.ANDROID_FILE_SEPARATOR + file.name
-                        val remoteRelativePath = remotePath.substringAfter(source)
-                        val localRelativePath = remoteRelativePath.replace(Const.ANDROID_FILE_SEPARATOR, File.separator)
-                        newFiles.add(
-                            SyncFile(
-                                local = File(destinationRoot.absolutePath, localRelativePath),
-                                remote = remotePath,
-                                mtime = file.mtime.epochSeconds,
-                                mode = file.mode,
-                                size = file.size(),
-                            ),
-                        )
-                    }
-                }
-            }
+        val name = source.trimEnd('/').substringAfterLast('/')
+        val target = if (destination.isDirectory && name.isNotEmpty() && name !in Const.SYNC_IGNORED_FILES) {
+            child(destination, name)
+        } else {
+            destination
         }
+        return when {
+            entry.isDirectory() -> androidDebugBridgeClient.pullFolder(target, serial)
+            entry.canPull() -> androidDebugBridgeClient.pullFile(source, target, entry, serial)
+            else -> throw PullFailedException("Unsupported source $source: mode=${entry.mode.toString(8)}")
+        }
+    }
 
-        filesToPull.forEach { file ->
-            val fileSuccess = doPullFile(file.remote, file.local, file.size.toLong(), serial)
-            if (fileSuccess) {
-                Files.setLastModifiedTime(file.local.toPath(), FileTime.fromMillis(file.mtime * 1000))
-            } else {
-                return false
+    private fun child(parent: File, name: String): File {
+        val file = File(parent, name)
+        if (name.isEmpty() || file.name != name || Files.isSymbolicLink(file.toPath())) {
+            throw PullFailedException("Invalid destination entry: $name")
+        }
+        return file
+    }
+
+    private fun FileEntry.canPull(): Boolean = isRegularFile() || isCharDevice() || isBlockDevice()
+
+    private suspend fun AndroidDebugBridgeClient.pullFolder(target: File, serial: String?): Boolean {
+        val directories = ArrayDeque<Pair<String, File>>()
+        directories.add(source to target)
+        while (directories.isNotEmpty()) {
+            val (remote, local) = directories.removeFirst()
+            if (!local.isDirectory && !local.mkdirs()) throw PullFailedException("Cannot create directory $local")
+            for (entry in execute(CompatListFileRequest(remote, supportedFeatures), serial)) {
+                val name = entry.name ?: continue
+                if (name in Const.SYNC_IGNORED_FILES) continue
+                if (!entry.isDirectory() && !entry.canPull()) continue
+                val path = "${remote.trimEnd('/')}/$name"
+                val file = child(local, name)
+                if (entry.isDirectory()) {
+                    directories.add(path to file)
+                } else {
+                    if (!pullFile(path, file, entry, serial)) return false
+                    Files.setLastModifiedTime(file.toPath(), FileTime.fromMillis(entry.mtime.toEpochMilliseconds()))
+                }
             }
         }
         return true
     }
 
-    private suspend fun AndroidDebugBridgeClient.doPullFile(
-        source: String,
-        realDestination: File,
-        size: Long,
+    private suspend fun AndroidDebugBridgeClient.pullFile(
+        path: String,
+        target: File,
+        entry: FileEntry,
         serial: String?,
     ): Boolean {
-        val channel = execute(
-            CompatPullFileRequest(source, realDestination, supportedFeatures, this@PullRequest, size, coroutineContext),
-            serial,
+        val request = CompatPullFileRequest(
+            path,
+            target,
+            supportedFeatures,
+            this@PullRequest,
+            entry.size().toLong(),
+            coroutineContext,
         )
         var progress = 0.0
-        for (update in channel) {
-            progress = update
-        }
+        execute(request, serial).consumeEach { progress = it }
         return progress == 1.0
     }
 }

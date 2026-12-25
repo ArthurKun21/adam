@@ -31,6 +31,26 @@ class AsyncFileReaderTest {
     val temp = TemporaryFolder()
 
     @Test
+    fun testSeekAndPartialLastBuffer() = runBlocking {
+        val file = temp.newFile().apply { writeText("skip:payload") }
+        val response = StringResponseTransformer()
+        AsyncFileReader(file, start = 5, length = 2).use {
+            it.start()
+            it.copyTo(response)
+        }
+        assertThat(response.transform()).isEqualTo("payload")
+    }
+
+    @Test(expected = java.io.FileNotFoundException::class)
+    fun testFailureReachesConsumer() = runBlocking {
+        val file = temp.newFile().apply { delete() }
+        AsyncFileReader(file).use {
+            it.start()
+            it.copyTo(StringResponseTransformer())
+        }
+    }
+
+    @Test
     fun testExtension() {
         runBlocking {
             val file = temp.newFile().apply {

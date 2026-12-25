@@ -24,6 +24,14 @@ import kotlin.time.Instant
 
 class AsyncLogcatRequestTest {
     @Test
+    fun testOptionalFlagsWithExplicitBuffers() {
+        val request = ChanneledLogcatRequest(buffers = listOf(LogcatBuffer.main), pid = 42, lastReboot = true)
+        assertThat(request.cmd).isEqualTo("logcat -v long -b main --pid=42 -L")
+        assertThat(ChanneledLogcatRequest(lastReboot = false).cmd).isEqualTo(ChanneledLogcatRequest().cmd)
+        assertThat(SyncLogcatRequest(lastReboot = false).cmd).isEqualTo(SyncLogcatRequest().cmd)
+    }
+
+    @Test
     fun testModeArguments() {
         val cmd = ChanneledLogcatRequest(
             modes = listOf(LogcatReadMode.long, LogcatReadMode.epoch),

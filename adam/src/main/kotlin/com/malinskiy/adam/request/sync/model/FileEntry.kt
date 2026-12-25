@@ -24,14 +24,16 @@ public sealed class FileEntry {
     public abstract val name: String?
     public abstract val mtime: Instant
 
-    public fun isDirectory(): Boolean = (mode and Const.FileType.S_IFDIR) == Const.FileType.S_IFDIR
-    public fun isRegularFile(): Boolean = (mode and Const.FileType.S_IFREG) == Const.FileType.S_IFREG
-    public fun isBlockDevice(): Boolean = (mode and Const.FileType.S_IFBLK) == Const.FileType.S_IFBLK
-    public fun isCharDevice(): Boolean = (mode and Const.FileType.S_IFCHR) == Const.FileType.S_IFCHR
-    public fun isLink(): Boolean = (mode and Const.FileType.S_IFLNK) == Const.FileType.S_IFLNK
+    private val type: UInt get() = mode and Const.FileType.S_IFMT
+
+    public fun isDirectory(): Boolean = type == Const.FileType.S_IFDIR
+    public fun isRegularFile(): Boolean = type == Const.FileType.S_IFREG
+    public fun isBlockDevice(): Boolean = type == Const.FileType.S_IFBLK
+    public fun isCharDevice(): Boolean = type == Const.FileType.S_IFCHR
+    public fun isLink(): Boolean = type == Const.FileType.S_IFLNK
 
     public fun size(): ULong = when (this) {
-        is FileEntryV1 -> size.toLong().toULong()
+        is FileEntryV1 -> size.toULong()
         is FileEntryV2 -> size
     }
 

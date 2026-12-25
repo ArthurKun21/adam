@@ -25,9 +25,10 @@ import com.malinskiy.adam.transport.SuspendCloseable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import java.io.File
 import java.nio.ByteBuffer
 import kotlin.coroutines.CoroutineContext
@@ -36,77 +37,69 @@ import kotlin.coroutines.CoroutineContext
  * Reads file using passed coroutineContext and pushes updates of predefined structure using channel
  */
 public class AsyncFileReader(
-    file: File,
+    private val file: File,
     private val start: Long = 0,
     private val offset: Int = 0,
     private val length: Int = Const.MAX_FILE_PACKET_LENGTH,
     override val coroutineContext: CoroutineContext = Dispatchers.IO,
 ) : CoroutineScope, SuspendCloseable {
-    private val fileChannel = file.inputStream().buffered()
-    private val bufferChannel: Channel<ByteBuffer> = Channel(capacity = 2)
+    private val bufferChannel = Channel<ByteBuffer>(capacity = 2, onUndeliveredElement = AdamMaxFilePacketPool::recycle)
     private var job: Job? = null
 
     @Suppress("BlockingMethodInNonBlockingContext")
     public fun start() {
-        job = launch {
-            fileChannel.use { readChannel ->
-                readChannel.skip(start)
+        check(job == null) { "Reader already started" }
+        require(start >= 0 && length > 0 && offset in 0..Const.MAX_FILE_PACKET_LENGTH - length)
+        val producer = async {
+            file.inputStream().use { input ->
+                input.channel.position(start)
                 while (isActive) {
-                    var shouldClose = false
-                    val byteBuffer = AdamMaxFilePacketPool.borrow()
-                    when (val read = readChannel.read(byteBuffer.array(), offset, length)) {
-                        -1 -> {
-                            AdamMaxFilePacketPool.recycle(byteBuffer)
-                            shouldClose = true
-                        }
-
-                        else -> {
-                            byteBuffer.compatLimit(read + offset)
-                            bufferChannel.send(byteBuffer)
-                        }
+                    val buffer = AdamMaxFilePacketPool.borrow()
+                    val count = try {
+                        input.read(buffer.array(), offset, length)
+                    } catch (error: Throwable) {
+                        AdamMaxFilePacketPool.recycle(buffer)
+                        throw error
                     }
-                    if (shouldClose) close()
+                    if (count < 0) {
+                        AdamMaxFilePacketPool.recycle(buffer)
+                        break
+                    }
+                    bufferChannel.send(buffer.compatLimit(offset + count))
                 }
             }
         }
+        job = producer
+        producer.invokeOnCompletion { bufferChannel.close(it) }
     }
 
     public suspend fun <T> read(block: suspend (ByteBuffer?) -> T): T {
-        return block(bufferChannel.receiveCatching().getOrNull())
+        val result = bufferChannel.receiveCatching()
+        result.exceptionOrNull()?.let { throw it }
+        return block(result.getOrNull())
     }
 
     override suspend fun close() {
-        job?.cancel()
-        bufferChannel.close()
+        bufferChannel.cancel()
+        job?.cancelAndJoin()
     }
 }
 
 public suspend fun AsyncFileReader.copyTo(socket: Socket) {
-    while (true) {
-        val closed = read {
-            try {
-                if (it == null) return@read true
-                socket.writeFully(it)
-                return@read false
-            } finally {
-                it?.let { buffer -> AdamMaxFilePacketPool.recycle(buffer) }
-            }
-        }
-        if (closed) break
-    }
+    consumeBuffers { socket.writeFully(it) }
 }
 
 public suspend fun <T> AsyncFileReader.copyTo(transformer: ResponseTransformer<T>) {
+    consumeBuffers { transformer.process(it.array(), it.position(), it.remaining()) }
+}
+
+private suspend inline fun AsyncFileReader.consumeBuffers(consume: (ByteBuffer) -> Unit) {
     while (true) {
-        val closed = read {
-            try {
-                if (it == null) return@read true
-                transformer.process(it.array(), it.position(), it.remaining())
-                return@read false
-            } finally {
-                it?.let { buffer -> AdamMaxFilePacketPool.recycle(buffer) }
-            }
+        val buffer = read { it } ?: return
+        try {
+            consume(buffer)
+        } finally {
+            AdamMaxFilePacketPool.recycle(buffer)
         }
-        if (closed) break
     }
 }
