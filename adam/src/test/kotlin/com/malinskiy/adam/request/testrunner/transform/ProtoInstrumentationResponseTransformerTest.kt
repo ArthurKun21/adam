@@ -18,12 +18,43 @@ package com.malinskiy.adam.request.testrunner.transform
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import com.arthurkun21.adam.instrumentation.ResultsBundle
+import com.arthurkun21.adam.instrumentation.ResultsBundleEntry
+import com.arthurkun21.adam.instrumentation.Session
+import com.arthurkun21.adam.instrumentation.TestStatus
+import com.malinskiy.adam.request.testrunner.TestEnded
 import com.malinskiy.adam.request.testrunner.TestEvent
 import com.malinskiy.adam.request.transform.ProtoInstrumentationResponseTransformer
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToByteArray
+import kotlinx.serialization.protobuf.ProtoBuf
 import org.junit.Test
 
 class ProtoInstrumentationResponseTransformerTest {
+    @Test
+    fun testFragmentedSuccessEmitsOneEnd() = runBlocking {
+        val results = ResultsBundle(
+            listOf(
+                ResultsBundleEntry("numtests", valueInt = 1),
+                ResultsBundleEntry("class", "Demo"),
+                ResultsBundleEntry("test", "works"),
+            ),
+        )
+        val status = TestStatus(resultCode = 0, results = results)
+        val bytes = ProtoBuf.encodeToByteArray(Session(listOf(status.copy(resultCode = 1), status, status)))
+        val transformer = ProtoInstrumentationResponseTransformer()
+        val events = bytes.indices.flatMap { transformer.process(bytes, it, 1).orEmpty() }
+        assertThat(events.filterIsInstance<TestEnded>().map { it.id.testName }).isEqualTo(listOf("works"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun testPacketLimitAppliesAcrossFragments() = runBlocking {
+        val transformer = ProtoInstrumentationResponseTransformer(2)
+        transformer.process(byteArrayOf(10, 3), 0, 2)
+        transformer.process(byteArrayOf(1), 0, 1)
+        Unit
+    }
+
     @Test
     fun testSingleFailure() {
         runBlocking {
@@ -39,7 +70,7 @@ class ProtoInstrumentationResponseTransformerTest {
             transformer.process(protoBytes, 175 + 11776 + 8347, 2466)?.let { events.addAll(it) }
             transformer.transform()?.let { events.addAll(it) }
 
-            assertThat(events.map { it.toString() }.reduce { acc, s -> acc + "\n" + s })
+            assertThat(events.joinToString("\n"))
                 .isEqualTo(javaClass.getResourceAsStream("/instrumentation/proto_log_1.expected").reader().readText())
         }
     }
