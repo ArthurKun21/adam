@@ -19,9 +19,11 @@ package com.malinskiy.adam.request.sync.v2
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import com.malinskiy.adam.AndroidDebugBridgeClient
+import com.malinskiy.adam.extension.toULong
 import com.malinskiy.adam.request.Feature
 import com.malinskiy.adam.request.sync.model.FileEntryV2
 import com.malinskiy.adam.server.junit4.AdbServerRule
+import com.malinskiy.adam.server.stub.StubSocket
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -32,6 +34,19 @@ class StatFileRequestTest {
     val server = AdbServerRule()
     val client: AndroidDebugBridgeClient
         get() = server.client
+
+    @Test
+    fun testPreservesHighBitsAndSignedTimestamps() = runBlocking {
+        val packet = ByteArray(72)
+        "LST2".toByteArray().copyInto(packet)
+        val size = byteArrayOf(1, 0, 0, -128, 2, 0, 0, 0)
+        size.copyInto(packet, 40)
+        packet.fill(-1, 56, 64)
+        val entry = StatFileRequest("/file", listOf(Feature.STAT_V2)).readElement(StubSocket(packet))
+        assertThat(entry.size).isEqualTo(0x280000001uL)
+        assertThat(size.toULong()).isEqualTo(entry.size)
+        assertThat(entry.mtime).isEqualTo(Instant.fromEpochSeconds(-1))
+    }
 
     @Test
     fun testReturnsProperContent() {

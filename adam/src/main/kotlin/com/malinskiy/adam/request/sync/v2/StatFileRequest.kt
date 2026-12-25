@@ -18,18 +18,15 @@ package com.malinskiy.adam.request.sync.v2
 
 import com.malinskiy.adam.Const
 import com.malinskiy.adam.annotation.Features
-import com.malinskiy.adam.exception.UnsupportedSyncProtocolException
-import com.malinskiy.adam.extension.toLong
-import com.malinskiy.adam.extension.toUInt
-import com.malinskiy.adam.extension.toULong
 import com.malinskiy.adam.extension.writeSyncRequest
 import com.malinskiy.adam.request.ComplexRequest
 import com.malinskiy.adam.request.Feature
 import com.malinskiy.adam.request.ValidationResponse
+import com.malinskiy.adam.request.sync.decodeV2
 import com.malinskiy.adam.request.sync.model.FileEntryV2
+import com.malinskiy.adam.request.sync.readStat
+import com.malinskiy.adam.request.sync.validateSyncRequest
 import com.malinskiy.adam.transport.Socket
-import com.malinskiy.adam.transport.withDefaultBuffer
-import kotlin.time.Instant
 
 @Features(Feature.STAT_V2)
 public class StatFileRequest(
@@ -39,40 +36,10 @@ public class StatFileRequest(
     override suspend fun readElement(socket: Socket): FileEntryV2 {
         socket.writeSyncRequest(Const.Message.LSTAT_V2, remotePath)
 
-        withDefaultBuffer {
-            val bytes = array()
-            socket.readFully(bytes, 0, 72)
-
-            if (!bytes.copyOfRange(0, 4).contentEquals(Const.Message.LSTAT_V2)) throw UnsupportedSyncProtocolException()
-
-            return FileEntryV2(
-                error = bytes.copyOfRange(4, 8).toUInt(),
-                dev = bytes.copyOfRange(8, 16).toULong(),
-                ino = bytes.copyOfRange(16, 24).toULong(),
-                mode = bytes.copyOfRange(24, 28).toUInt(),
-                nlink = bytes.copyOfRange(28, 32).toUInt(),
-                uid = bytes.copyOfRange(32, 36).toUInt(),
-                gid = bytes.copyOfRange(36, 40).toUInt(),
-                size = bytes.copyOfRange(40, 48).toULong(),
-                atime = Instant.fromEpochSeconds(bytes.copyOfRange(48, 56).toLong()),
-                mtime = Instant.fromEpochSeconds(bytes.copyOfRange(56, 64).toLong()),
-                ctime = Instant.fromEpochSeconds(bytes.copyOfRange(64, 72).toLong()),
-            )
-        }
+        return readStat(socket, Const.Message.LSTAT_V2, 68, ::decodeV2)
     }
 
-    override fun validate(): ValidationResponse {
-        val response = super.validate()
-        return if (!response.success) {
-            response
-        } else if (remotePath.length > Const.MAX_REMOTE_PATH_LENGTH) {
-            ValidationResponse(false, ValidationResponse.pathShouldNotBeLong())
-        } else if (!supportedFeatures.contains(Feature.STAT_V2)) {
-            ValidationResponse(false, ValidationResponse.missingFeature(Feature.STAT_V2))
-        } else {
-            ValidationResponse.Success
-        }
-    }
+    override fun validate(): ValidationResponse = validateSyncRequest(remotePath, supportedFeatures, Feature.STAT_V2)
 
     override fun serialize(): ByteArray = createBaseRequest("sync:")
 }

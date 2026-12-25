@@ -18,7 +18,6 @@ package com.malinskiy.adam.request.sync.v1
 
 import assertk.assertThat
 import assertk.assertions.containsExactly
-import assertk.assertions.isEqualTo
 import com.malinskiy.adam.AndroidDebugBridgeClient
 import com.malinskiy.adam.request.sync.model.FileEntryV1
 import com.malinskiy.adam.server.junit4.AdbServerRule
@@ -40,6 +39,7 @@ class ListFileRequestTest {
             expectCmd { "sync:" }.accept()
 
             expectList { "/sdcard/" }
+            respondList(0, name = "文.txt")
             respondList(
                 420,
                 123,
@@ -54,6 +54,7 @@ class ListFileRequestTest {
         )
 
         assertThat(list).containsExactly(
+            FileEntryV1(name = "文.txt", mode = 0u, mtime = Instant.fromEpochSeconds(0), size = 0u),
             FileEntryV1(
                 name = "some-file",
                 mode = 123.toUInt(),
@@ -61,10 +62,5 @@ class ListFileRequestTest {
                 size = 420.toUInt(),
             ),
         )
-
-        assertThat(list.first().name).isEqualTo("some-file")
-        assertThat(list.first().mode).isEqualTo(123.toUInt())
-        assertThat(list.first().mtime).isEqualTo(Instant.fromEpochSeconds(1589042331))
-        assertThat(list.first().size).isEqualTo(420.toUInt())
     }
 }

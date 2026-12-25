@@ -24,6 +24,7 @@ import com.malinskiy.adam.extension.toByteArray
 import com.malinskiy.adam.io.AsyncFileReader
 import com.malinskiy.adam.request.AsyncChannelRequest
 import com.malinskiy.adam.request.ValidationResponse
+import com.malinskiy.adam.request.sync.validateRemotePath
 import com.malinskiy.adam.transport.AdamMaxFilePacketPool
 import com.malinskiy.adam.transport.Socket
 import com.malinskiy.adam.transport.withDefaultBuffer
@@ -109,19 +110,12 @@ public abstract class BasePushFileRequest(
     override suspend fun writeElement(element: Unit, socket: Socket): Unit = Unit
 
     override fun validate(): ValidationResponse {
-        val response = super.validate()
-
-        val bytes = remotePath.toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-        return if (!response.success) {
-            response
-        } else if (!local.exists()) {
+        return if (!local.exists()) {
             ValidationResponse(false, "Local file $local doesn't exist")
         } else if (!local.isFile) {
             ValidationResponse(false, "$local is not a file")
-        } else if (bytes.size > Const.MAX_REMOTE_PATH_LENGTH) {
-            ValidationResponse(false, "Remote path should be less that ${Const.MAX_REMOTE_PATH_LENGTH} bytes")
         } else {
-            ValidationResponse.Success
+            validateRemotePath(remotePath)
         }
     }
 }

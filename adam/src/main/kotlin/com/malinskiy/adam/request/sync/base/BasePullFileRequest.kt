@@ -27,6 +27,7 @@ import com.malinskiy.adam.io.AsyncFileWriter
 import com.malinskiy.adam.request.AsyncChannelRequest
 import com.malinskiy.adam.request.ValidationResponse
 import com.malinskiy.adam.request.sync.v1.StatFileRequest
+import com.malinskiy.adam.request.sync.validateRemotePath
 import com.malinskiy.adam.transport.AdamMaxFilePacketPool
 import com.malinskiy.adam.transport.Socket
 import kotlinx.coroutines.Dispatchers
@@ -126,13 +127,7 @@ public abstract class BasePullFileRequest(
 
     override fun serialize(): ByteArray = createBaseRequest("sync:")
 
-    override fun validate(): ValidationResponse {
-        return if (remotePath.length > Const.MAX_REMOTE_PATH_LENGTH) {
-            ValidationResponse(false, "Remote path should be less that ${Const.MAX_REMOTE_PATH_LENGTH} bytes")
-        } else {
-            ValidationResponse.Success
-        }
-    }
+    override fun validate(): ValidationResponse = validateRemotePath(remotePath)
 
     override suspend fun writeElement(element: Unit, socket: Socket): Unit = Unit
 }

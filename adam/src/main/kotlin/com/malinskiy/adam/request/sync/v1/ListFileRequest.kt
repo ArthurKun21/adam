@@ -17,62 +17,25 @@
 package com.malinskiy.adam.request.sync.v1
 
 import com.malinskiy.adam.Const
-import com.malinskiy.adam.extension.toInt
 import com.malinskiy.adam.extension.writeSyncRequest
 import com.malinskiy.adam.request.ComplexRequest
 import com.malinskiy.adam.request.ValidationResponse
+import com.malinskiy.adam.request.sync.decodeV1
 import com.malinskiy.adam.request.sync.model.FileEntryV1
+import com.malinskiy.adam.request.sync.readListing
+import com.malinskiy.adam.request.sync.validateRemotePath
 import com.malinskiy.adam.transport.Socket
-import com.malinskiy.adam.transport.withDefaultBuffer
-import kotlin.time.Instant
 
 public class ListFileRequest(
     private val remotePath: String,
 ) : ComplexRequest<List<FileEntryV1>>() {
 
-    override fun validate(): ValidationResponse {
-        return if (remotePath.length > Const.MAX_REMOTE_PATH_LENGTH) {
-            ValidationResponse(false, "Remote path should be less that ${Const.MAX_REMOTE_PATH_LENGTH} bytes")
-        } else {
-            ValidationResponse.Success
-        }
-    }
+    override fun validate(): ValidationResponse = validateRemotePath(remotePath)
 
     override suspend fun readElement(socket: Socket): List<FileEntryV1> {
         socket.writeSyncRequest(Const.Message.LIST_V1, remotePath)
 
-        withDefaultBuffer {
-            val data = array()
-            val result = mutableListOf<FileEntryV1>()
-            loop@ while (true) {
-                socket.readFully(data, 0, 4)
-                when {
-                    data.copyOfRange(0, 4).contentEquals(Const.Message.DENT_V1) -> {
-                        socket.readFully(data, 0, 16)
-                        val mode = data.copyOfRange(0, 4).toInt().toUInt()
-                        val size = data.copyOfRange(4, 8).toInt().toUInt()
-                        val mtime = Instant.fromEpochSeconds(data.copyOfRange(8, 12).toInt().toLong())
-                        val nameLength = data.copyOfRange(12, 16).toInt()
-                        socket.readFully(data, 0, nameLength)
-
-                        result.add(
-                            FileEntryV1(
-                                mode = mode,
-                                size = size,
-                                mtime = mtime,
-                                name = String(data, 0, nameLength, Const.DEFAULT_TRANSPORT_ENCODING),
-                            ),
-                        )
-                    }
-
-                    data.copyOfRange(0, 4).contentEquals(Const.Message.DONE) -> break@loop
-
-                    else -> break@loop
-                }
-            }
-
-            return result
-        }
+        return readListing(socket, Const.Message.DENT_V1, 12, ::decodeV1)
     }
 
     override fun serialize(): ByteArray = createBaseRequest("sync:")

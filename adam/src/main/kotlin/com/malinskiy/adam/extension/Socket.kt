@@ -174,11 +174,9 @@ public suspend fun Socket.writeFile(file: File, coroutineContext: CoroutineConte
 
 public suspend fun Socket.writeSyncRequest(type: ByteArray, remotePath: String) {
     val path = remotePath.toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-    val size = path.size.toByteArray().reversedArray()
-
     withDefaultBuffer {
         put(type)
-        put(size)
+        putInt(Integer.reverseBytes(path.size))
         put(path)
         compatFlip()
         writeFully(this)
@@ -186,23 +184,12 @@ public suspend fun Socket.writeSyncRequest(type: ByteArray, remotePath: String) 
 }
 
 public suspend fun Socket.writeSyncV2Request(type: ByteArray, remotePath: String, flags: Int, mode: Int? = null) {
-    val path = remotePath.toByteArray(Const.DEFAULT_TRANSPORT_ENCODING)
-
+    writeSyncRequest(type, remotePath)
     withDefaultBuffer {
-        compatLimit(4 + 4)
-        put(type)
-        putInt(Integer.reverseBytes(path.size))
-        compatRewind()
-        writeFully(this)
-
-        writeFully(path)
-
-        compatRewind()
-        mode?.let { compatLimit(4 + 4 + 4) } ?: compatLimit(4 + 4)
         put(type)
         mode?.let { putInt(Integer.reverseBytes(it)) }
         putInt(Integer.reverseBytes(flags))
-        compatRewind()
+        compatFlip()
         writeFully(this)
     }
 }
