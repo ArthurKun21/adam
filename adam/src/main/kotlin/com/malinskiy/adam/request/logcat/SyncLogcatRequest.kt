@@ -27,19 +27,7 @@ public class SyncLogcatRequest(
     lastReboot: Boolean? = null,
     filters: List<LogcatFilterSpec> = emptyList(),
 ) : SyncShellCommandRequest<String>(
-    cmd = "logcat" +
-        " -d" +
-        (
-            since?.let {
-                " -t ${since.text}"
-            } ?: ""
-            ) +
-        " ${modes.joinToString(separator = " ") { "-v $it" }}" +
-        " ${buffers.joinToString(separator = " ") { "-b $it" }}" +
-        (pid?.let { " --pid=$it" } ?: "") +
-        (lastReboot?.let { " -L" } ?: "") +
-        " ${filters.joinToString(separator = " ") { "${it.tag}:${it.level.name}" }}"
-            .trimEnd(),
+    cmd = logcatCommand(since, modes, buffers, pid, lastReboot, filters, dump = true),
 ) {
     override fun convertResult(response: ShellCommandResult): String = response.output
 }
