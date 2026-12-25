@@ -13,7 +13,7 @@ The following request pulls remote file(s) or folder(s):
 val success: Boolean = adb.execute(PullRequest("/data/local/tmp/testdir", destination, supportedFeatures), "emulator-5554")
 ```
 
-This request does not handle file links. When the source is a directory and the destination is an existing directory, adam creates a subdirectory.
+If `destination` is an existing directory, Adam creates a child with the source name. Otherwise, `destination` is the path of the new file or directory. Pulling a directory preserves empty files and directories and skips symbolic links.
 
 ## Push file(s)/folder(s)
 
