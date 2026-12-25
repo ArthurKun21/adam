@@ -2,9 +2,10 @@
 description: Use when writing or reviewing Kotlin coroutine scope ownership, raw Thread or Executor work, init launches, non-suspending launch APIs, runBlocking, cancellation, StateFlow, SharedFlow, Channel, stateIn, SharingStarted, state updates, or one-shot events.
 metadata:
     github-path: skills/kotlin-concurrency-and-flow
-    github-ref: refs/tags/2026.10.26
+    github-ref: refs/tags/2026.12.24
     github-repo: https://github.com/chrisbanes/skills
-    github-tree-sha: efe20216b08041bdaa60074cf7409ef9948a0ec0
+    github-repo-id: "1236375183"
+    github-tree-sha: ad0a15f3b4fb2e2092ba619b00ec7fdbd3a73df6
 name: kotlin-concurrency-and-flow
 ---
 # Kotlin concurrency and Flow
@@ -23,23 +24,22 @@ the product contract.
    the required owner and lifetime. If a suspend API already gives its caller
    cancellation, result, and failure ownership, finish with no change; do not
    add a scope, `launch`, callback, or deferred wrapper merely for convenience.
-3. Select a scope whose lifecycle owns the work; do not retain arbitrary scopes
-   or hide unstructured launches behind non-suspending APIs.
+3. When work belongs to a repository caller, expose a suspending function that
+   returns the result directly and remove the stored scope. A `Deferred` from
+   `scope.async` is still a child of that scope, even when the caller awaits it.
+   Retain a scope only for work owned by a separate, explicit lifecycle.
 4. Model renderable, current data as state and imperative one-shot work as an
    event only when its loss and replay behavior are explicitly acceptable.
    Ask whether one consumer handles each event or every active consumer must
    receive it. A `Channel` hands each event to one consumer; a configured
    `SharedFlow` broadcasts to active consumers. If that consumer contract is
    unknown, state both options and the decision needed before choosing one.
-   For a one-consumer navigation handoff that must survive a collector gap,
-   choose a bounded `Channel(Channel.BUFFERED)` (not `UNLIMITED`) exposed as
-   `receiveAsFlow()`; do not preserve a
-   replay-zero `SharedFlow` after identifying event loss as the defect.
 5. Choose Flow sharing and buffering semantics from the producer and consumer
    lifetimes rather than from a default.
 6. Read the focused reference for the material concern below.
-7. Finish when cancellation, restart, replay, and failure behavior are all
-   observable from the public API and no caller must guess who owns the work.
+7. Before finishing a review, state the behavior at the boundary under
+   discussion. Identify the owner, the trigger, and the result for the caller
+   or replacement collector. Include this evidence when recommending no change.
 
 ## Topic router
 

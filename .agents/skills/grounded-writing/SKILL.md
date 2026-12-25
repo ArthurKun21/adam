@@ -2,9 +2,10 @@
 description: Use when drafting or reviewing public developer documentation, other text the user will publish or send, or a user-owned draft under an explicit editorial review, including review comments, replies, and internal technical reports.
 metadata:
     github-path: skills/grounded-writing
-    github-ref: refs/tags/2026.10.26
+    github-ref: refs/tags/2026.12.24
     github-repo: https://github.com/chrisbanes/skills
-    github-tree-sha: 9634a78068ee7e0c1464fece8c5462dcd096173a
+    github-repo-id: "1236375183"
+    github-tree-sha: e14ec8cf7917c9f9930d026df8479e315d2b0b29
 name: grounded-writing
 ---
 # Grounded Writing
@@ -38,9 +39,9 @@ only to imitate a personality.
    necessary to distinguish a reader-facing choice, or explicitly requested.
    In reviews, explicitly recommend removing each irrelevant mechanic and name
    missing decision information rather than inventing it or asking for more
-   internals. Distinguish behavior from implementation: preserve a supported
-   return to another setting even if its timing is unverified; omit the internal
-   timing term and delay unless their public or decision relevance is established.
+   internals. Distinguish behavior from implementation: keep observable
+   behavior the reader relies on, and drop internal terms and timings unless
+   they are public or decision-relevant.
    Verify uncertain contracts or relevance when research is in scope; otherwise
    flag material gaps rather than silently dropping or inventing behavior.
    Internal reports and design documents may need
