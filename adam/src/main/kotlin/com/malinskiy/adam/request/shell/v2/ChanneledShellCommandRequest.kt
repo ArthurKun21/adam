@@ -38,39 +38,16 @@ public open class ChanneledShellCommandRequest(
     override suspend fun readElement(socket: Socket, sendChannel: SendChannel<ShellCommandResultChunk>): Boolean {
         withMaxPacketBuffer {
             val data = array()
-            when (MessageType.of(socket.readByte().toInt())) {
-                MessageType.STDOUT -> {
-                    var length = socket.readIntLittleEndian()
-                    while (length > 0) {
-                        val toRead = minOf(data.size, length)
-                        socket.readFully(data, 0, toRead)
-                        sendChannel.send(ShellCommandResultChunk(stdout = data.copyOfRange(0, toRead)))
-                        length -= toRead
-                    }
+            val exit = readShellPacket(socket, data, ignoreUnsupported = true) { type, count ->
+                val chunk = if (type == MessageType.STDOUT) {
+                    ShellCommandResultChunk(stdout = data.copyOf(count))
+                } else {
+                    ShellCommandResultChunk(stderr = data.copyOf(count))
                 }
-
-                MessageType.STDERR -> {
-                    var length = socket.readIntLittleEndian()
-                    while (length > 0) {
-                        val toRead = minOf(data.size, length)
-                        socket.readFully(data, 0, toRead)
-                        sendChannel.send(ShellCommandResultChunk(stderr = data.copyOfRange(0, toRead)))
-                        length -= toRead
-                    }
-                }
-
-                MessageType.EXIT -> {
-                    // ignoredLength
-                    socket.readIntLittleEndian()
-                    val exitCode = socket.readByte().toInt()
-                    sendChannel.send(ShellCommandResultChunk(exitCode = exitCode))
-                    return true
-                }
-
-                else -> Unit
-            }
-
-            return false
+                sendChannel.send(chunk)
+            } ?: return false
+            sendChannel.send(ShellCommandResultChunk(exitCode = exit))
+            return true
         }
     }
 
@@ -98,28 +75,8 @@ public data class ShellCommandResultChunk(
     public val stderr: ByteArray? = null,
     public val exitCode: Int? = null,
 ) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (javaClass != other?.javaClass) return false
-
-        other as ShellCommandResultChunk
-
-        if (stdout != null) {
-            if (other.stdout == null) return false
-            if (!stdout.contentEquals(other.stdout)) return false
-        } else if (other.stdout != null) {
-            return false
-        }
-        if (stderr != null) {
-            if (other.stderr == null) return false
-            if (!stderr.contentEquals(other.stderr)) return false
-        } else if (other.stderr != null) {
-            return false
-        }
-        if (exitCode != other.exitCode) return false
-
-        return true
-    }
+    override fun equals(other: Any?): Boolean = other is ShellCommandResultChunk &&
+        exitCode == other.exitCode && stdout.contentEquals(other.stdout) && stderr.contentEquals(other.stderr)
 
     override fun hashCode(): Int {
         var result = stdout?.contentHashCode() ?: 0
@@ -133,22 +90,8 @@ public data class ShellCommandInputChunk(
     public val stdin: ByteArray? = null,
     public val close: Boolean = false,
 ) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (javaClass != other?.javaClass) return false
-
-        other as ShellCommandInputChunk
-
-        if (stdin != null) {
-            if (other.stdin == null) return false
-            if (!stdin.contentEquals(other.stdin)) return false
-        } else if (other.stdin != null) {
-            return false
-        }
-        if (close != other.close) return false
-
-        return true
-    }
+    override fun equals(other: Any?): Boolean =
+        other is ShellCommandInputChunk && close == other.close && stdin.contentEquals(other.stdin)
 
     override fun hashCode(): Int {
         var result = stdin?.contentHashCode() ?: 0

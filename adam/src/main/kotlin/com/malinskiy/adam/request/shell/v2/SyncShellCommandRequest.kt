@@ -16,13 +16,12 @@
 
 package com.malinskiy.adam.request.shell.v2
 
-import com.google.common.io.ByteStreams
-import com.malinskiy.adam.exception.RequestValidationException
 import com.malinskiy.adam.request.ComplexRequest
 import com.malinskiy.adam.request.NonSpecifiedTarget
 import com.malinskiy.adam.request.Target
 import com.malinskiy.adam.transport.Socket
 import com.malinskiy.adam.transport.withMaxPacketBuffer
+import java.io.ByteArrayOutputStream
 
 /**
  * shell v2 service required for this request
@@ -34,10 +33,6 @@ public abstract class SyncShellCommandRequest<T : Any?>(
 ) :
     ComplexRequest<T>(target, socketIdleTimeout) {
 
-    private val stdoutBuilder = ByteStreams.newDataOutput()
-    private val stderrBuilder = ByteStreams.newDataOutput()
-    private var exitCode: Int = -1
-
     /**
      * Descendants should override this method to map the response to appropriate output
      */
@@ -45,50 +40,19 @@ public abstract class SyncShellCommandRequest<T : Any?>(
 
     override fun serialize(): ByteArray = createBaseRequest("shell,v2,raw:$cmd")
     override suspend fun readElement(socket: Socket): T {
-        withMaxPacketBuffer {
+        val stdout = ByteArrayOutputStream()
+        val stderr = ByteArrayOutputStream()
+        val exitCode = withMaxPacketBuffer {
             val data = array()
-            loop@ while (true) {
-                when (val messageType = MessageType.of(socket.readByte().toInt())) {
-                    MessageType.STDOUT -> {
-                        var length = socket.readIntLittleEndian()
-                        while (length > 0) {
-                            val toRead = minOf(data.size, length)
-                            socket.readFully(data, 0, toRead)
-                            stdoutBuilder.write(data.copyOfRange(0, toRead))
-                            length -= toRead
-                        }
-                    }
-
-                    MessageType.STDERR -> {
-                        var length = socket.readIntLittleEndian()
-                        while (length > 0) {
-                            val toRead = minOf(data.size, length)
-                            socket.readFully(data, 0, toRead)
-                            stderrBuilder.write(data.copyOfRange(0, toRead))
-                            length -= toRead
-                        }
-                    }
-
-                    MessageType.EXIT -> {
-                        // ignoredLength
-                        socket.readIntLittleEndian()
-                        exitCode = socket.readByte().toInt()
-                        break@loop
-                    }
-
-                    MessageType.STDIN, MessageType.CLOSE_STDIN, MessageType.WINDOW_SIZE_CHANGE, MessageType.INVALID -> {
-                        throw RequestValidationException("Unsupported message $messageType")
-                    }
+            var exit: Int?
+            do {
+                exit = readShellPacket(socket, data, ignoreUnsupported = false) { type, count ->
+                    val output = if (type == MessageType.STDOUT) stdout else stderr
+                    output.write(data, 0, count)
                 }
-            }
+            } while (exit == null)
+            exit
         }
-
-        val shellCommandResult = ShellCommandResult(
-            stdout = stdoutBuilder.toByteArray(),
-            stderr = stderrBuilder.toByteArray(),
-            exitCode = exitCode,
-        )
-
-        return convertResult(shellCommandResult)
+        return convertResult(ShellCommandResult(stdout.toByteArray(), stderr.toByteArray(), exitCode))
     }
 }

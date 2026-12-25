@@ -176,7 +176,7 @@ public class ServerWriteChannel(private val delegate: ByteWriteChannel) : ByteWr
 
     public suspend fun respondShellV2Exit(exitCode: Int) {
         delegate.channelWriteByte(MessageType.EXIT.toValue().toByte())
-        delegate.channelWriteInt(1)
+        writeIntLittleEndian(1)
         delegate.channelWriteByte(exitCode.toByte())
     }
 
@@ -192,9 +192,11 @@ public class ServerWriteChannel(private val delegate: ByteWriteChannel) : ByteWr
 
     public suspend fun respondShellV2WindowSizeChange() {
         delegate.channelWriteByte(MessageType.WINDOW_SIZE_CHANGE.toValue().toByte())
+        writeIntLittleEndian(0)
     }
 
     public suspend fun respondShellV2Invalid() {
         delegate.channelWriteByte(MessageType.INVALID.toValue().toByte())
+        writeIntLittleEndian(0)
     }
 }

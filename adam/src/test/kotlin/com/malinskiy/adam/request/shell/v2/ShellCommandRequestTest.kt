@@ -21,6 +21,7 @@ import assertk.assertions.isEqualTo
 import com.malinskiy.adam.AndroidDebugBridgeClient
 import com.malinskiy.adam.exception.RequestValidationException
 import com.malinskiy.adam.server.junit4.AdbServerRule
+import com.malinskiy.adam.server.stub.StubSocket
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +31,21 @@ class ShellCommandRequestTest {
     val server = AdbServerRule()
     val client: AndroidDebugBridgeClient
         get() = server.client
+
+    @Test
+    fun testUnsignedExitAndIndependentExecutions() = runBlocking {
+        val request = ShellCommandRequest("test")
+        val exit = byteArrayOf(3, 1, 0, 0, 0, -1)
+        val first = request.readElement(StubSocket(byteArrayOf(1, 1, 0, 0, 0, 65) + exit))
+        assertThat(first.output).isEqualTo("A")
+        assertThat(first.exitCode).isEqualTo(255)
+        assertThat(request.readElement(StubSocket(exit)).output).isEqualTo("")
+    }
+
+    @Test(expected = RequestValidationException::class)
+    fun testRejectsNegativePayloadLength() {
+        runBlocking { ShellCommandRequest("test").readElement(StubSocket(byteArrayOf(1, -1, -1, -1, -1))) }
+    }
 
     @Test
     fun testReturnsNonStrippedStdout() {

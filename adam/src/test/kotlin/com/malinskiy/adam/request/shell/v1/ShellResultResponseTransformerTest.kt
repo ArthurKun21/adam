@@ -16,11 +16,22 @@
 
 package com.malinskiy.adam.request.shell.v1
 
+import assertk.assertThat
+import assertk.assertions.isEqualTo
 import com.malinskiy.adam.exception.RequestRejectedException
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 class ShellResultResponseTransformerTest {
+    @Test
+    fun testPreservesBinaryStdoutWithinSlice() = runBlocking {
+        val transformer = ShellResultResponseTransformer()
+        transformer.process(byteArrayOf(10, -1, 120, 49, 10), 1, 3)
+        val result = transformer.transform()
+        assertThat(result.stdout).isEqualTo(byteArrayOf(-1))
+        assertThat(result.exitCode).isEqualTo(1)
+    }
+
     @Test(expected = RequestRejectedException::class)
     fun testNoExitCodeDelimiter() {
         runBlocking {

@@ -26,17 +26,8 @@ public data class ShellCommandResult(
         String(stdout, Const.DEFAULT_TRANSPORT_ENCODING)
     }
 
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (javaClass != other?.javaClass) return false
-
-        other as ShellCommandResult
-
-        if (!stdout.contentEquals(other.stdout)) return false
-        if (exitCode != other.exitCode) return false
-
-        return true
-    }
+    override fun equals(other: Any?): Boolean =
+        other is ShellCommandResult && exitCode == other.exitCode && stdout.contentEquals(other.stdout)
 
     override fun hashCode(): Int {
         var result = stdout.contentHashCode()
