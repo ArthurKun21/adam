@@ -19,6 +19,8 @@ package com.malinskiy.adam.server.junit4
 import com.malinskiy.adam.AndroidDebugBridgeClient
 import com.malinskiy.adam.request.misc.GetAdbServerVersionRequest
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 
@@ -38,7 +40,22 @@ public class AdbServerRuleTest {
 
         runBlocking {
             val version = client.execute(GetAdbServerVersionRequest())
-            assert(version == 41)
+            assertEquals(41, version)
         }
+    }
+
+    @Test
+    public fun testHandlerFailureReachesTestThread() {
+        server.session {
+            expectAdbServerVersion().accept().respondAdbServerVersion(41)
+            throw AssertionError("expected handler failure")
+        }
+        val error = assertThrows(AssertionError::class.java) {
+            runBlocking {
+                client.execute(GetAdbServerVersionRequest())
+                server.server.dispose()
+            }
+        }
+        assertEquals("expected handler failure", error.message)
     }
 }
