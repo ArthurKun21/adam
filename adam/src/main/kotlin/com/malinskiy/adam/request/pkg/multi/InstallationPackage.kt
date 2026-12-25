@@ -20,6 +20,14 @@ import java.io.File
 
 public sealed class InstallationPackage
 
+internal val InstallationPackage.files: List<File>
+    get() = when (this) {
+        is SingleFileInstallationPackage -> listOf(file)
+        is ApkSplitInstallationPackage -> fileList
+    }
+
+internal fun InstallationPackage.containsApex(): Boolean = files.any { it.extension == "apex" }
+
 public data class SingleFileInstallationPackage(public val file: File) : InstallationPackage()
 
 /**

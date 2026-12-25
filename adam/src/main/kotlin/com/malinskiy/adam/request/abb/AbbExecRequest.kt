@@ -17,29 +17,22 @@
 package com.malinskiy.adam.request.abb
 
 import com.malinskiy.adam.annotation.Features
-import com.malinskiy.adam.extension.copyTo
+import com.malinskiy.adam.extension.readStatus
 import com.malinskiy.adam.request.ComplexRequest
 import com.malinskiy.adam.request.Feature
 import com.malinskiy.adam.request.ValidationResponse
-import com.malinskiy.adam.request.transform.StringResponseTransformer
 import com.malinskiy.adam.transport.Socket
-import com.malinskiy.adam.transport.withDefaultBuffer
+
+internal fun abbExecCommand(args: List<String>): String = "abb_exec:${args.joinToString(AbbExecRequest.DELIMITER.toString())}"
 
 @Features(Feature.ABB_EXEC)
 public open class AbbExecRequest(
     private val args: List<String>,
     private val supportedFeatures: List<Feature>,
 ) : ComplexRequest<String>() {
-    private val transformer = StringResponseTransformer()
+    override suspend fun readElement(socket: Socket): String = socket.readStatus()
 
-    override suspend fun readElement(socket: Socket): String {
-        withDefaultBuffer {
-            socket.copyTo(transformer, this)
-        }
-        return transformer.transform()
-    }
-
-    override fun serialize(): ByteArray = createBaseRequest("abb_exec:${args.joinToString(DELIMITER.toString())}")
+    override fun serialize(): ByteArray = createBaseRequest(abbExecCommand(args))
 
     override fun validate(): ValidationResponse {
         val response = super.validate()

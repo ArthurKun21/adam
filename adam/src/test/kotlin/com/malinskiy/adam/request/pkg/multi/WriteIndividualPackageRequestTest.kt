@@ -40,6 +40,17 @@ class WriteIndividualPackageRequestTest {
     val temp = TemporaryFolder()
 
     @Test
+    fun testSpacesInSplitName() {
+        val split = temp.newFile("split one.apk")
+        fun command(feature: Feature) = WriteIndividualPackageRequest(split, listOf(feature), "42")
+            .serialize().toRequestString().drop(4)
+        assertThat(command(Feature.CMD)).isEqualTo("exec:cmd package install-write -S 0 42 'split one.apk' -")
+        assertThat(command(Feature.ABB_EXEC)).isEqualTo(
+            listOf("abb_exec:package", "install-write", "-S", "0", "42", "split one.apk", "-").joinToString("\u0000"),
+        )
+    }
+
+    @Test
     fun serialize() {
         val request = stub()
         assertThat(request.serialize().toRequestString())

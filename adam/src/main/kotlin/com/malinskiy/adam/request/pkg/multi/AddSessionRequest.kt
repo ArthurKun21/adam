@@ -20,7 +20,7 @@ import com.malinskiy.adam.exception.RequestRejectedException
 import com.malinskiy.adam.extension.readStatus
 import com.malinskiy.adam.request.ComplexRequest
 import com.malinskiy.adam.request.Feature
-import com.malinskiy.adam.request.abb.AbbExecRequest
+import com.malinskiy.adam.request.pkg.packageCommand
 import com.malinskiy.adam.transport.Socket
 
 public class AddSessionRequest(
@@ -28,27 +28,9 @@ public class AddSessionRequest(
     private val parentSession: String,
     private val supportedFeatures: List<Feature>,
 ) : ComplexRequest<String>() {
-    override fun serialize(): ByteArray {
-        val hasAbbExec = supportedFeatures.contains(Feature.ABB_EXEC)
-        val args = mutableListOf<String>().apply {
-            add(
-                if (hasAbbExec) {
-                    "package"
-                } else {
-                    "exec:cmd package"
-                },
-            )
-            add("install-add-session")
-            add(parentSession)
-            addAll(childSessions)
-        }.toList()
-
-        return if (hasAbbExec) {
-            AbbExecRequest(args, supportedFeatures).serialize()
-        } else {
-            createBaseRequest(args.joinToString(" "))
-        }
-    }
+    override fun serialize(): ByteArray = createBaseRequest(
+        packageCommand(supportedFeatures, listOf("install-add-session", parentSession) + childSessions),
+    )
 
     override suspend fun readElement(socket: Socket): String {
         val response = socket.readStatus()

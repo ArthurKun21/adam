@@ -17,18 +17,12 @@
 package com.malinskiy.adam.request.pkg
 
 import com.malinskiy.adam.annotation.Features
-import com.malinskiy.adam.extension.bashEscape
-import com.malinskiy.adam.extension.copyTo
-import com.malinskiy.adam.io.AsyncFileReader
-import com.malinskiy.adam.io.copyTo
+import com.malinskiy.adam.extension.readStatus
+import com.malinskiy.adam.extension.writeFile
 import com.malinskiy.adam.request.ComplexRequest
 import com.malinskiy.adam.request.Feature
 import com.malinskiy.adam.request.ValidationResponse
-import com.malinskiy.adam.request.abb.AbbExecRequest
-import com.malinskiy.adam.request.transform.StringResponseTransformer
 import com.malinskiy.adam.transport.Socket
-import com.malinskiy.adam.transport.use
-import com.malinskiy.adam.transport.withDefaultBuffer
 import kotlinx.coroutines.Dispatchers
 import java.io.File
 import kotlin.coroutines.CoroutineContext
@@ -47,81 +41,26 @@ public class StreamingPackageInstallRequest(
     private val extraArgs: List<String> = emptyList(),
     public val coroutineContext: CoroutineContext = Dispatchers.IO,
 ) : ComplexRequest<StreamingPackageInstallResult>() {
-    private val transformer = StringResponseTransformer()
-
     override fun validate(): ValidationResponse {
-        val response = super.validate()
-        if (!response.success) {
-            return response
-        }
-
-        val message =
-            if (!pkg.exists()) {
-                ValidationResponse.packageShouldExist(pkg)
-            } else if (!pkg.isFile) {
-                ValidationResponse.packageShouldBeRegularFile(pkg)
-            } else if (!supportedFeatures.contains(Feature.ABB_EXEC) && !supportedFeatures.contains(Feature.CMD)) {
-                ValidationResponse.missingEitherFeature(Feature.ABB_EXEC, Feature.CMD)
-            } else if (pkg.extension == "apex" && !supportedFeatures.contains(Feature.APEX)) {
-                ValidationResponse.missingFeature(Feature.APEX)
-            } else if (!SUPPORTED_EXTENSIONS.contains(pkg.extension)) {
-                ValidationResponse.packageShouldBeSupportedExtension(pkg, SUPPORTED_EXTENSIONS)
-            } else {
-                null
-            }
-
+        val message = validatePackage(pkg, supportedFeatures, SUPPORTED_EXTENSIONS)
         return ValidationResponse(message == null, message)
     }
 
     override fun serialize(): ByteArray {
-        val hasAbbExec = supportedFeatures.contains(Feature.ABB_EXEC)
-        val args = mutableListOf<String>().apply {
-            add(
-                if (hasAbbExec) {
-                    "package"
-                } else {
-                    "exec:cmd package"
-                },
-            )
-
+        val args = buildList {
             add("install")
-
-            if (hasAbbExec) {
-                addAll(extraArgs)
-            } else if (extraArgs.isNotEmpty()) {
-                addAll(extraArgs.map { it.bashEscape() }.toList())
-            }
-
-            if (reinstall) {
-                add("-r")
-            }
-
+            addAll(installOptions(supportedFeatures, extraArgs, reinstall))
             add("-S")
-            add("${pkg.length()}")
-            if (pkg.extension == "apex") {
-                add("--apex")
-            }
-        }.toList()
-
-        return if (hasAbbExec) {
-            AbbExecRequest(args, supportedFeatures).serialize()
-        } else {
-            createBaseRequest(args.joinToString(" "))
+            add(pkg.length().toString())
+            if (pkg.extension == "apex") add("--apex")
         }
+        return createBaseRequest(packageCommand(supportedFeatures, args))
     }
 
     override suspend fun readElement(socket: Socket): StreamingPackageInstallResult {
-        AsyncFileReader(pkg, coroutineContext = coroutineContext).use { reader ->
-            reader.start()
-            reader.copyTo(socket)
-        }
-
-        withDefaultBuffer {
-            socket.copyTo(transformer, this)
-        }
-        val output = transformer.transform()
-        val success = output.startsWith("Success")
-        return StreamingPackageInstallResult(output, success)
+        socket.writeFile(pkg, coroutineContext)
+        val output = socket.readStatus()
+        return StreamingPackageInstallResult(output, output.startsWith("Success"))
     }
 
     public companion object {

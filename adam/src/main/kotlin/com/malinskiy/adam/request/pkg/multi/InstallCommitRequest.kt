@@ -20,7 +20,7 @@ import com.malinskiy.adam.exception.RequestRejectedException
 import com.malinskiy.adam.extension.readStatus
 import com.malinskiy.adam.request.ComplexRequest
 import com.malinskiy.adam.request.Feature
-import com.malinskiy.adam.request.abb.AbbExecRequest
+import com.malinskiy.adam.request.pkg.packageCommand
 import com.malinskiy.adam.transport.Socket
 
 public class InstallCommitRequest(
@@ -29,33 +29,8 @@ public class InstallCommitRequest(
     private val abandon: Boolean = false,
 ) : ComplexRequest<String>() {
     override fun serialize(): ByteArray {
-        val hasAbbExec = supportedFeatures.contains(Feature.ABB_EXEC)
-        val args = mutableListOf<String>().apply {
-            add(
-                when {
-                    supportedFeatures.contains(Feature.ABB_EXEC) -> "package"
-
-                    supportedFeatures.contains(Feature.CMD) -> "exec:cmd package"
-
-                    // User is responsible for checking if pm supports install-write in this case
-                    else -> "exec:pm"
-                },
-            )
-
-            if (abandon) {
-                add("install-abandon")
-            } else {
-                add("install-commit")
-            }
-
-            add(parentSession)
-        }.toList()
-
-        return if (hasAbbExec) {
-            AbbExecRequest(args, supportedFeatures).serialize()
-        } else {
-            createBaseRequest(args.joinToString(" "))
-        }
+        val command = if (abandon) "install-abandon" else "install-commit"
+        return createBaseRequest(packageCommand(supportedFeatures, listOf(command, parentSession), allowPm = true))
     }
 
     override suspend fun readElement(socket: Socket): String {

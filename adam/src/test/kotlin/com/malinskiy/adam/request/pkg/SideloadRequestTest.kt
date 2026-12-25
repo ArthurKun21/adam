@@ -22,6 +22,8 @@ import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import com.malinskiy.adam.AndroidDebugBridgeClient
 import com.malinskiy.adam.Const
+import com.malinskiy.adam.exception.RequestRejectedException
+import com.malinskiy.adam.server.stub.StubSocket
 import com.malinskiy.adam.extension.toRequestString
 import com.malinskiy.adam.server.junit4.AdbServerRule
 import kotlinx.coroutines.runBlocking
@@ -44,6 +46,15 @@ class SideloadRequestTest {
     @Test
     fun testSerialize() {
         assertThat(SideloadRequest(temp.newFile()).serialize().toRequestString()).isEqualTo("0015sideload-host:0:65536")
+    }
+
+    @Test
+    fun testOutOfRangeBlockFailsImmediately() {
+        val fixture = File(javaClass.getResource("/fixture/sample.yaml").file)
+        val failure = runCatching {
+            runBlocking { SideloadRequest(fixture).readElement(StubSocket("00000001".toByteArray())) }
+        }.exceptionOrNull()
+        assertThat(failure is RequestRejectedException).isTrue()
     }
 
     @Test
