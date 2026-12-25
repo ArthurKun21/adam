@@ -20,7 +20,6 @@ import com.malinskiy.adam.Const
 import com.malinskiy.adam.exception.PushFailedException
 import com.malinskiy.adam.extension.compatLimit
 import com.malinskiy.adam.extension.readTransportResponse
-import com.malinskiy.adam.extension.toByteArray
 import com.malinskiy.adam.io.AsyncFileReader
 import com.malinskiy.adam.request.AsyncChannelRequest
 import com.malinskiy.adam.request.ValidationResponse
@@ -31,6 +30,7 @@ import com.malinskiy.adam.transport.withDefaultBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.SendChannel
 import java.io.File
+import java.nio.ByteOrder
 import kotlin.coroutines.CoroutineContext
 
 public abstract class BasePushFileRequest(
@@ -57,48 +57,32 @@ public abstract class BasePushFileRequest(
     }
 
     override suspend fun readElement(socket: Socket, sendChannel: SendChannel<Double>): Boolean {
-        return fileReader.read { buffer ->
-            try {
-                when {
-                    buffer == null -> {
-                        fileReader.close()
-                        withDefaultBuffer {
-                            Const.Message.DONE.copyInto(array())
-                            (local.lastModified() / 1000).toInt().toByteArray().copyInto(array(), destinationOffset = 4)
-                            compatLimit(8)
-                            socket.writeFully(this)
-                        }
-
-                        val transportResponse = socket.readTransportResponse()
-                        if (transportResponse.okay) {
-                            sendChannel.send(1.0)
-                            true
-                        } else {
-                            throw PushFailedException(
-                                "adb didn't acknowledge the file transfer: ${transportResponse.message ?: ""}",
-                            )
-                        }
-                    }
-
-                    buffer.limit() > 0 -> {
-                        Const.Message.DATA.copyInto(buffer.array())
-                        val available = buffer.limit() - 8
-                        available.toByteArray().reversedArray().copyInto(buffer.array(), destinationOffset = 4)
-                        /**
-                         * USB devices are very picky about the size of the DATA buffer. Using the adb's default
-                         */
-                        socket.writeFully(buffer.array(), 0, available + 8)
-                        currentPosition += available
-                        sendChannel.send(currentPosition.toDouble() / totalBytes)
-                        false
-                    }
-
-                    else -> false
-                }
-            } finally {
-                buffer?.let { AdamMaxFilePacketPool.recycle(it) }
+        val buffer = fileReader.read { it }
+        if (buffer == null) {
+            withDefaultBuffer {
+                Const.Message.DONE.copyInto(array())
+                order(ByteOrder.LITTLE_ENDIAN).putInt(4, (local.lastModified() / 1000).toInt())
+                socket.writeFully(compatLimit(8))
             }
+            val response = socket.readTransportResponse()
+            if (!response.okay) {
+                throw PushFailedException("adb didn't acknowledge the file transfer: ${response.message.orEmpty()}")
+            }
+            sendChannel.send(1.0)
+            return true
         }
+
+        try {
+            val available = buffer.limit() - 8
+            Const.Message.DATA.copyInto(buffer.array())
+            buffer.order(ByteOrder.LITTLE_ENDIAN).putInt(4, available)
+            socket.writeFully(buffer.array(), 0, buffer.limit())
+            currentPosition += available
+        } finally {
+            AdamMaxFilePacketPool.recycle(buffer)
+        }
+        if (totalBytes > 0) sendChannel.send(currentPosition.toDouble() / totalBytes)
+        return false
     }
 
     override fun serialize(): ByteArray = createBaseRequest("sync:")

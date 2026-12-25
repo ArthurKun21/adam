@@ -19,6 +19,7 @@ package com.malinskiy.adam.io
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import com.malinskiy.adam.extension.compatFlip
+import com.malinskiy.adam.extension.compatPosition
 import com.malinskiy.adam.transport.AdamMaxFilePacketPool
 import com.malinskiy.adam.transport.use
 import kotlinx.coroutines.runBlocking
@@ -31,6 +32,25 @@ class AsyncFileWriterTest {
     @Rule
     @JvmField
     val temp = TemporaryFolder()
+
+    @Test
+    fun testWritesOnlyRemainingBytes() = runBlocking {
+        val file = temp.newFile()
+        AsyncFileWriter(file).use { writer ->
+            writer.start()
+            val buffer = AdamMaxFilePacketPool.borrow()
+            buffer.put("skip:payload".toByteArray()).compatFlip().compatPosition(5)
+            writer.write(buffer)
+        }
+        assertThat(file.readText()).isEqualTo("payload")
+    }
+
+    @Test(expected = java.io.FileNotFoundException::class)
+    fun testWriteFailureIsReportedByClose() = runBlocking {
+        val writer = AsyncFileWriter(temp.newFolder())
+        writer.start()
+        writer.close()
+    }
 
     @Test
     fun testWrite() {

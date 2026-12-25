@@ -19,38 +19,40 @@ package com.malinskiy.adam.io
 import com.malinskiy.adam.transport.AdamMaxFilePacketPool
 import com.malinskiy.adam.transport.SuspendCloseable
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
 import kotlin.coroutines.CoroutineContext
 
 public class AsyncFileWriter(
-    file: File,
+    private val file: File,
     override val coroutineContext: CoroutineContext = Dispatchers.IO,
 ) : CoroutineScope, SuspendCloseable {
-    private val fileChannel by lazy {
-        if (!file.exists()) {
-            if (!file.parentFile.exists()) {
-                file.parentFile.mkdirs()
-            }
-            file.createNewFile()
-        }
-        file.outputStream().buffered()
-    }
-    private val bufferChannel: Channel<ByteBuffer> = Channel(capacity = 2)
-    private var job: Job? = null
+    private val bufferChannel = Channel<ByteBuffer>(capacity = 2, onUndeliveredElement = AdamMaxFilePacketPool::recycle)
+    private var job: Deferred<Unit>? = null
 
     @Suppress("BlockingMethodInNonBlockingContext")
     public fun start() {
-        job = launch {
-            for (buffer in bufferChannel) {
-                fileChannel.write(buffer.array(), buffer.position(), buffer.limit())
-                AdamMaxFilePacketPool.recycle(buffer)
+        check(job == null) { "Writer already started" }
+        val writer = async {
+            file.parentFile?.mkdirs()
+            file.outputStream().buffered().use { output ->
+                for (buffer in bufferChannel) {
+                    try {
+                        output.write(buffer.array(), buffer.arrayOffset() + buffer.position(), buffer.remaining())
+                    } finally {
+                        AdamMaxFilePacketPool.recycle(buffer)
+                    }
+                }
             }
+        }
+        job = writer
+        writer.invokeOnCompletion { error ->
+            bufferChannel.close(error)
+            bufferChannel.cancel()
         }
     }
 
@@ -60,9 +62,6 @@ public class AsyncFileWriter(
 
     override suspend fun close() {
         bufferChannel.close()
-        job?.join()
-        withContext(coroutineContext) {
-            fileChannel.close()
-        }
+        job?.await()
     }
 }

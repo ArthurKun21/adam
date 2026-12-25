@@ -54,6 +54,18 @@ class PullFileRequestTest {
     }
 
     @Test
+    fun testZeroLengthPullTruncatesExistingFile() = runBlocking {
+        val destination = temp.newFile().apply { writeText("old") }
+        server.session {
+            expectCmd { "sync:" }.accept()
+            expectRecv { "/empty" }.respondDoneDone()
+        }
+        val progress = client.execute(PullFileRequest("/empty", destination, size = 0), this)
+        assertThat(progress.receive()).isEqualTo(1.0)
+        assertThat(destination.length()).isEqualTo(0L)
+    }
+
+    @Test
     fun testSingleChunkHappyPath() {
         runBlocking {
             val fixture = File(PullFileRequestTest::class.java.getResource("/fixture/sample.yaml").file)

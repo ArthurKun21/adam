@@ -19,10 +19,8 @@ package com.malinskiy.adam.request.sync.base
 import com.malinskiy.adam.Const
 import com.malinskiy.adam.exception.PullFailedException
 import com.malinskiy.adam.exception.UnsupportedSyncProtocolException
-import com.malinskiy.adam.extension.compatClear
 import com.malinskiy.adam.extension.compatFlip
 import com.malinskiy.adam.extension.compatLimit
-import com.malinskiy.adam.extension.toInt
 import com.malinskiy.adam.io.AsyncFileWriter
 import com.malinskiy.adam.request.AsyncChannelRequest
 import com.malinskiy.adam.request.ValidationResponse
@@ -35,94 +33,57 @@ import kotlinx.coroutines.channels.SendChannel
 import java.io.File
 import kotlin.coroutines.CoroutineContext
 
-/**
- * @param coroutineContext if you don't specify your context then you'll have no control over the `wait for file to finish writing`: closing the channel doesn't close the underlying resources
- */
 public abstract class BasePullFileRequest(
     private val remotePath: String,
     local: File,
     private val size: Long? = null,
     coroutineContext: CoroutineContext = Dispatchers.IO,
 ) : AsyncChannelRequest<Double, Unit>() {
+    private val header = ByteArray(4)
 
-    private val fileWriter = AsyncFileWriter(local, coroutineContext)
+    // A FAIL before the first DATA or DONE must leave an existing destination untouched.
+    private val writer = lazy { AsyncFileWriter(local, coroutineContext).apply { start() } }
     public var totalBytes: Long = -1L
     public var currentPosition: Long = 0L
 
     override suspend fun handshake(socket: Socket) {
         super.handshake(socket)
-        // If we don't have expected size, fetch it
         totalBytes = size ?: StatFileRequest(remotePath).readElement(socket).size.toLong()
-        if (totalBytes > 0) {
-            fileWriter.start()
-        }
     }
 
     override suspend fun readElement(socket: Socket, sendChannel: SendChannel<Double>): Boolean {
-        AdamMaxFilePacketPool.borrow().apply {
-            val data = array()
-            var shouldDispose = true
-
-            try {
-                socket.readFully(data, 0, 8)
-
-                val header = data.copyOfRange(0, 4)
-                return when {
-                    header.contentEquals(Const.Message.DONE) -> {
-                        if (totalBytes > 0) {
-                            fileWriter.close()
-                        }
-                        true
-                    }
-
-                    header.contentEquals(Const.Message.DATA) -> {
-                        val available = data.copyOfRange(4, 8).toInt()
-                        if (available > Const.MAX_FILE_PACKET_LENGTH) {
-                            throw UnsupportedSyncProtocolException()
-                        }
-                        compatClear()
-                        compatLimit(available)
-                        socket.readFully(this)
-                        compatFlip()
-                        fileWriter.write(this)
-                        shouldDispose = false
-                        currentPosition += available
-                        sendChannel.send(currentPosition.toDouble() / totalBytes)
-                        false
-                    }
-
-                    header.contentEquals(Const.Message.FAIL) -> {
-                        val size = data.copyOfRange(4, 8).toInt()
-                        compatClear()
-                        compatLimit(size)
-                        socket.readFully(this)
-                        compatFlip()
-                        array()
-                        val errorMessage = String(array(), 0, size)
-                        throw PullFailedException("Failed to pull file $remotePath: $errorMessage")
-                    }
-
-                    else -> {
-                        throw UnsupportedSyncProtocolException(
-                            "Unexpected header message ${
-                                String(
-                                    header,
-                                    Const.DEFAULT_TRANSPORT_ENCODING,
-                                )
-                            }",
-                        )
-                    }
-                }
-            } finally {
-                if (shouldDispose) AdamMaxFilePacketPool.recycle(this)
-            }
+        socket.readFully(header, 0, header.size)
+        val length = socket.readIntLittleEndian()
+        if (header.contentEquals(Const.Message.DONE)) {
+            writer.value.close()
+            if (totalBytes == 0L) sendChannel.send(1.0)
+            return true
         }
+        if (length !in 0..Const.MAX_FILE_PACKET_LENGTH) throw UnsupportedSyncProtocolException()
+        if (header.contentEquals(Const.Message.FAIL)) {
+            val message = ByteArray(length)
+            socket.readFully(message, 0, length)
+            throw PullFailedException("Failed to pull file $remotePath: ${message.decodeToString()}")
+        }
+        if (!header.contentEquals(Const.Message.DATA)) {
+            throw UnsupportedSyncProtocolException("Unexpected header message ${header.decodeToString()}")
+        }
+
+        val buffer = AdamMaxFilePacketPool.borrow()
+        try {
+            socket.readFully(buffer.compatLimit(length))
+        } catch (error: Throwable) {
+            AdamMaxFilePacketPool.recycle(buffer)
+            throw error
+        }
+        writer.value.write(buffer.compatFlip())
+        currentPosition += length
+        if (totalBytes > 0) sendChannel.send(currentPosition.toDouble() / totalBytes)
+        return false
     }
 
     override suspend fun close(channel: SendChannel<Double>) {
-        if (totalBytes > 0) {
-            fileWriter.close()
-        }
+        if (writer.isInitialized()) writer.value.close()
     }
 
     override fun serialize(): ByteArray = createBaseRequest("sync:")
