@@ -16,6 +16,8 @@
 
 package com.malinskiy.adam.junit4.android.rule
 
+import org.junit.AssumptionViolatedException
+
 public enum class Mode {
     /**
      * Do not execute test if the rule can't be satisfied
@@ -31,4 +33,10 @@ public enum class Mode {
      * Assert failure if the rule can't be satisfied
      */
     ASSERT,
+}
+
+internal fun Mode.missingArguments(message: String): Unit = when (this) {
+    Mode.SKIP -> Unit
+    Mode.ASSUME -> throw AssumptionViolatedException(message)
+    Mode.ASSERT -> throw AssertionError(message)
 }

@@ -45,27 +45,24 @@ import kotlin.reflect.full.memberProperties
 public class TestAnnotationProducer : RunListener() {
     override fun testStarted(description: Description?) {
         super.testStarted(description)
-        if (description?.isTest == true) {
-            val annotations: Set<String> =
-                (
-                    description.annotations.toList() +
-                        description.testClass.annotations.toList()
-                    ).mapNotNull { annotation ->
-                    val fqn = annotation.annotationClass.qualifiedName
-                    val parameters =
-                        annotation.annotationClass.memberProperties.joinToString("") {
-                            val serialized = "${it.name}=${it.getter.call(annotation)}"
-                            "${serialized.length}L$serialized"
-                        }
-                    val annotation = "$fqn($parameters)"
-                    "${annotation.length}L$annotation"
-                }.toSet()
-            val bundle = Bundle(1)
-            bundle.putStringArrayList(
-                "com.malinskiy.adam.junit4.android.listener.TestAnnotationProducer.v4",
-                ArrayList(annotations),
-            )
-            InstrumentationRegistry.getInstrumentation().sendStatus(2, bundle)
-        }
+        if (description?.isTest != true) return
+
+        val annotations = description.annotations + description.testClass?.annotations.orEmpty()
+        val bundle = Bundle(1)
+        bundle.putStringArrayList(
+            "com.malinskiy.adam.junit4.android.listener.TestAnnotationProducer.v4",
+            ArrayList(annotations.mapTo(linkedSetOf(), ::serialize)),
+        )
+        InstrumentationRegistry.getInstrumentation().sendStatus(2, bundle)
     }
+
+    private fun serialize(annotation: Annotation): String {
+        val type = annotation.annotationClass
+        val parameters = type.memberProperties.joinToString("") {
+            lengthPrefixed("${it.name}=${it.getter.call(annotation)}")
+        }
+        return lengthPrefixed("${type.qualifiedName}($parameters)")
+    }
+
+    private fun lengthPrefixed(value: String): String = "${value.length}L$value"
 }

@@ -23,9 +23,8 @@ import com.arthurkun21.adam.emulator.emulatorGrpcClient
 import com.arthurkun21.adam.emulator.shutdownAndAwaitTermination
 import com.malinskiy.adam.android.contract.TestRunnerContract
 import com.malinskiy.adam.junit4.android.rule.Mode
+import com.malinskiy.adam.junit4.android.rule.missingArguments
 import kotlinx.coroutines.runBlocking
-import kotlinx.rpc.grpc.client.GrpcClient
-import org.junit.AssumptionViolatedException
 import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
@@ -34,7 +33,6 @@ public class EmulatorGrpcRule(
     public val mode: Mode = Mode.ASSERT,
 ) : TestRule {
     public lateinit var grpc: EmulatorController
-    private var client: GrpcClient? = null
 
     override fun apply(base: Statement, description: Description): Statement {
         return object : Statement() {
@@ -43,30 +41,18 @@ public class EmulatorGrpcRule(
                 val grpcPort = arguments.getString(TestRunnerContract.grpcPortArgumentName)?.toIntOrNull()
                 val grpcHost = arguments.getString(TestRunnerContract.grpcHostArgumentName)
 
-                if (grpcPort != null && grpcHost != null) {
-                    val localClient = emulatorGrpcClient(grpcHost, grpcPort)
-                    client = localClient
-                    grpc = localClient.emulatorController()
-                } else {
-                    when (mode) {
-                        Mode.SKIP -> return
-
-                        Mode.ASSUME -> throw AssumptionViolatedException(
-                            "No access to emulator's gRPC port has been provided: host = $grpcHost, port = $grpcPort",
-                        )
-
-                        Mode.ASSERT -> throw AssertionError(
-                            "No access to emulator's gRPC port has been provided: host = $grpcHost, port = $grpcPort",
-                        )
-                    }
+                if (grpcPort == null || grpcHost == null) {
+                    return mode.missingArguments(
+                        "No access to emulator's gRPC port has been provided: host = $grpcHost, port = $grpcPort",
+                    )
                 }
 
+                val client = emulatorGrpcClient(grpcHost, grpcPort)
                 try {
+                    grpc = client.emulatorController()
                     base.evaluate()
                 } finally {
-                    runBlocking {
-                        client?.shutdownAndAwaitTermination()
-                    }
+                    runBlocking { client.shutdownAndAwaitTermination() }
                 }
             }
         }
