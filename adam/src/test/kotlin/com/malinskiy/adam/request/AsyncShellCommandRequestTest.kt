@@ -19,6 +19,7 @@ package com.malinskiy.adam.request
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import com.malinskiy.adam.Const
+import com.malinskiy.adam.exception.RequestValidationException
 import com.malinskiy.adam.request.shell.AsyncCompatShellCommandRequest
 import com.malinskiy.adam.request.shell.v1.ChanneledShellCommandRequest
 import com.malinskiy.adam.request.shell.v2.ShellCommandResultChunk
@@ -49,6 +50,16 @@ class AsyncShellCommandRequestTest {
             assertThat(output.receive()).isEqualTo("ready")
             output.cancel()
         }
+    }
+
+    @Test
+    fun testLengthCountsUtf8Bytes() {
+        assertThat(ChanneledShellCommandRequest("文").serialize().decodeToString()).isEqualTo("0009shell:文")
+    }
+
+    @Test(expected = RequestValidationException::class)
+    fun testOversizedCommandIsRejected() {
+        ChanneledShellCommandRequest("é".repeat(32768)).serialize()
     }
 
     @Test

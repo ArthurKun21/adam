@@ -35,60 +35,25 @@ public object Const {
     public val SYNC_IGNORED_FILES: Set<String> = setOf(".", "..")
 
     public object Message {
-        public val OKAY: ByteArray =
-            byteArrayOf('O'.code.toByte(), 'K'.code.toByte(), 'A'.code.toByte(), 'Y'.code.toByte())
-        public val FAIL: ByteArray =
-            byteArrayOf('F'.code.toByte(), 'A'.code.toByte(), 'I'.code.toByte(), 'L'.code.toByte())
+        public val OKAY: ByteArray = "OKAY".encodeToByteArray()
+        public val FAIL: ByteArray = "FAIL".encodeToByteArray()
+        public val DATA: ByteArray = "DATA".encodeToByteArray()
+        public val DONE: ByteArray = "DONE".encodeToByteArray()
 
-        public val DATA: ByteArray =
-            byteArrayOf('D'.code.toByte(), 'A'.code.toByte(), 'T'.code.toByte(), 'A'.code.toByte())
-        public val DONE: ByteArray =
-            byteArrayOf('D'.code.toByte(), 'O'.code.toByte(), 'N'.code.toByte(), 'E'.code.toByte())
+        public val LSTAT_V1: ByteArray = "STAT".encodeToByteArray()
+        public val LIST_V1: ByteArray = "LIST".encodeToByteArray()
+        public val DENT_V1: ByteArray = "DENT".encodeToByteArray()
+        public val SEND_V1: ByteArray = "SEND".encodeToByteArray()
+        public val RECV_V1: ByteArray = "RECV".encodeToByteArray()
 
-        public val LSTAT_V1: ByteArray =
-            byteArrayOf('S'.code.toByte(), 'T'.code.toByte(), 'A'.code.toByte(), 'T'.code.toByte())
-        public val LIST_V1: ByteArray =
-            byteArrayOf('L'.code.toByte(), 'I'.code.toByte(), 'S'.code.toByte(), 'T'.code.toByte())
-        public val DENT_V1: ByteArray =
-            byteArrayOf('D'.code.toByte(), 'E'.code.toByte(), 'N'.code.toByte(), 'T'.code.toByte())
-        public val SEND_V1: ByteArray =
-            byteArrayOf('S'.code.toByte(), 'E'.code.toByte(), 'N'.code.toByte(), 'D'.code.toByte())
-        public val RECV_V1: ByteArray =
-            byteArrayOf('R'.code.toByte(), 'E'.code.toByte(), 'C'.code.toByte(), 'V'.code.toByte())
+        public val LIST_V2: ByteArray = "LIS2".encodeToByteArray()
+        public val DENT_V2: ByteArray = "DNT2".encodeToByteArray()
+        public val LSTAT_V2: ByteArray = "LST2".encodeToByteArray()
+        public val RECV_V2: ByteArray = "RCV2".encodeToByteArray()
+        public val SEND_V2: ByteArray = "SND2".encodeToByteArray()
 
-        public val LIST_V2: ByteArray =
-            byteArrayOf('L'.code.toByte(), 'I'.code.toByte(), 'S'.code.toByte(), '2'.code.toByte())
-        public val DENT_V2: ByteArray =
-            byteArrayOf('D'.code.toByte(), 'N'.code.toByte(), 'T'.code.toByte(), '2'.code.toByte())
-        public val LSTAT_V2: ByteArray =
-            byteArrayOf('L'.code.toByte(), 'S'.code.toByte(), 'T'.code.toByte(), '2'.code.toByte())
-        public val RECV_V2: ByteArray =
-            byteArrayOf('R'.code.toByte(), 'C'.code.toByte(), 'V'.code.toByte(), '2'.code.toByte())
-        public val SEND_V2: ByteArray =
-            byteArrayOf('S'.code.toByte(), 'N'.code.toByte(), 'D'.code.toByte(), '2'.code.toByte())
-
-        public val DONEDONE: ByteArray =
-            byteArrayOf(
-                'D'.code.toByte(),
-                'O'.code.toByte(),
-                'N'.code.toByte(),
-                'E'.code.toByte(),
-                'D'.code.toByte(),
-                'O'.code.toByte(),
-                'N'.code.toByte(),
-                'E'.code.toByte(),
-            )
-        public val FAILFAIL: ByteArray =
-            byteArrayOf(
-                'F'.code.toByte(),
-                'A'.code.toByte(),
-                'I'.code.toByte(),
-                'L'.code.toByte(),
-                'F'.code.toByte(),
-                'A'.code.toByte(),
-                'I'.code.toByte(),
-                'L'.code.toByte(),
-            )
+        public val DONEDONE: ByteArray = "DONEDONE".encodeToByteArray()
+        public val FAILFAIL: ByteArray = "FAILFAIL".encodeToByteArray()
     }
 
     public object FileType {
