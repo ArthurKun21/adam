@@ -29,17 +29,29 @@ import org.junit.Test
 
 class InstrumentationResponseTransformerTest {
     @Test fun testSingleFailure() = checkLog(3, ::lines)
+
     @Test fun testComplex1() = checkLog(2, ::lines)
+
     @Test fun testComplex2() = checkLog(1, ::lines)
+
     @Test fun testIncompleteTests() = checkLog(4, ::lines)
+
     @Test fun testIncompleteTests2() = checkLog(5, ::lines)
+
     @Test fun testOtherFailure() = checkLog(6, ::lines)
+
     @Test fun testSingleBlock() = checkLog(7)
+
     @Test fun testFailureHandling() = checkLog(8)
+
     @Test fun testMetrics() = checkLog(9)
+
     @Test fun testRunMetrics() = checkLog(10)
+
     @Test fun testSingleTestMetric() = checkLog(11)
+
     @Test fun testSingleIgnoredTest() = checkLog(12)
+
     @Test fun missingListenerTest() = checkLog(13)
 
     @Test

@@ -101,7 +101,12 @@ public class PullRequest(
         serial: String?,
     ): Boolean {
         val request = CompatPullFileRequest(
-            path, target, supportedFeatures, this@PullRequest, entry.size().toLong(), coroutineContext,
+            path,
+            target,
+            supportedFeatures,
+            this@PullRequest,
+            entry.size().toLong(),
+            coroutineContext,
         )
         var progress = 0.0
         execute(request, serial).consumeEach { progress = it }

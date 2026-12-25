@@ -21,10 +21,15 @@ internal fun installOptions(features: List<Feature>, extraArgs: List<String>, re
 
 internal fun validatePackage(file: File, features: List<Feature>, extensions: Set<String>): String? = when {
     !file.exists() -> ValidationResponse.packageShouldExist(file)
+
     !file.isFile -> ValidationResponse.packageShouldBeRegularFile(file)
+
     Feature.ABB_EXEC !in features && Feature.CMD !in features ->
         ValidationResponse.missingEitherFeature(Feature.ABB_EXEC, Feature.CMD)
+
     file.extension == "apex" && Feature.APEX !in features -> ValidationResponse.missingFeature(Feature.APEX)
+
     file.extension !in extensions -> ValidationResponse.packageShouldBeSupportedExtension(file, extensions)
+
     else -> null
 }

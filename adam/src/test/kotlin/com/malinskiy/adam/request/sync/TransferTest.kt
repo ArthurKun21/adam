@@ -13,6 +13,7 @@ import kotlin.time.Instant
 
 class TransferTest {
     @get:Rule val adb = AdbServerRule()
+
     @get:Rule val temp = TemporaryFolder()
 
     @Test

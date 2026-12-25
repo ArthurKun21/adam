@@ -23,7 +23,9 @@ import com.malinskiy.adam.request.Feature
 import com.malinskiy.adam.request.ValidationResponse
 import com.malinskiy.adam.transport.Socket
 
-internal fun abbExecCommand(args: List<String>): String = "abb_exec:${args.joinToString(AbbExecRequest.DELIMITER.toString())}"
+internal fun abbExecCommand(args: List<String>): String = "abb_exec:${args.joinToString(
+    AbbExecRequest.DELIMITER.toString(),
+)}"
 
 @Features(Feature.ABB_EXEC)
 public open class AbbExecRequest(

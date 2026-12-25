@@ -80,9 +80,11 @@ public class InstrumentationResponseTransformer : ProgressiveResponseTransformer
         finishReported = true
         return when {
             !startReported -> listOf(TestRunFailed("No test results\n$buffer".trim()))
+
             testsExpected > testsExecuted -> listOf(
                 TestRunFailed("Test run failed to complete. Expected $testsExpected tests, executed $testsExecuted"),
             )
+
             else -> listOf(TestRunEnded(0, emptyMap()))
         }
     }
@@ -126,7 +128,9 @@ public class InstrumentationResponseTransformer : ProgressiveResponseTransformer
         val stack = parameters["stack"]
         when (status) {
             Status.START -> if (id != null) events.add(TestStarted(id))
+
             Status.IN_PROGRESS -> testMetrics.putAll(parameters.filterKeys { it !in KNOWN_KEYS })
+
             Status.ERROR, Status.FAILURE -> {
                 if (id != null) {
                     events.add(TestFailed(id, stack.orEmpty()))
@@ -134,8 +138,11 @@ public class InstrumentationResponseTransformer : ProgressiveResponseTransformer
                     events.add(TestRunFailing(parameters["stream"] ?: "Unexpected failure during execution", stack))
                 }
             }
+
             Status.IGNORED -> if (id != null) events.add(TestIgnored(id))
+
             Status.ASSUMPTION_FAILURE -> if (id != null) events.add(TestAssumptionFailed(id, stack.orEmpty()))
+
             Status.SUCCESS, Status.UNKNOWN -> Unit
         }
         if (status.isTerminal()) {

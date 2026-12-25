@@ -49,9 +49,12 @@ public class PushRequest(
         val entry = androidDebugBridgeClient.execute(CompatStatFileRequest(destination, supportedFeatures), serial)
         val target = when {
             entry.isDirectory() -> "${destination.trimEnd('/')}/${source.name}"
+
             entry.isRegularFile() && source.isDirectory ->
                 throw PushFailedException("Can't push folder $source: target $destination is a file")
+
             entry.isRegularFile() || !entry.exists() -> destination
+
             else -> throw PushFailedException("Unsupported target $destination: mode=${entry.mode.toString(8)}")
         }
         return if (source.isFile) {
@@ -77,6 +80,7 @@ public class PushRequest(
                         dirs.add(path)
                         pending.add(file to path)
                     }
+
                     file.isFile -> files.add(file to path)
                 }
             }

@@ -23,9 +23,9 @@ import assertk.assertions.isTrue
 import com.malinskiy.adam.AndroidDebugBridgeClient
 import com.malinskiy.adam.Const
 import com.malinskiy.adam.exception.RequestRejectedException
-import com.malinskiy.adam.server.stub.StubSocket
 import com.malinskiy.adam.extension.toRequestString
 import com.malinskiy.adam.server.junit4.AdbServerRule
+import com.malinskiy.adam.server.stub.StubSocket
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
